@@ -1,0 +1,21 @@
+<root BTCPP_format="4" main_tree_to_execute="Navigate">
+  <BehaviorTree ID="Navigate">
+    <Sequence name="FreshGoalPlanAndFollow">
+      <!-- Every accepted goal gets a fresh path, even when the BT is reused. -->
+      <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased" error_code_id="{compute_path_error_code}"/>
+      <PipelineSequence name="PlanAndFollow">
+        <RateController hz="1.0">
+          <Fallback name="RetainValidPathDuringFinalApproach">
+            <Sequence>
+              <!-- Proximity gates replanning only; FollowPath still decides arrival. -->
+              <GoalReached goal="{goal}" robot_base_frame="base_footprint"/>
+              <IsPathValid path="{path}" server_timeout="1000"/>
+            </Sequence>
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased" error_code_id="{compute_path_error_code}"/>
+          </Fallback>
+        </RateController>
+        <FollowPath path="{path}" controller_id="FollowPath" goal_checker_id="goal" error_code_id="{follow_path_error_code}"/>
+      </PipelineSequence>
+    </Sequence>
+  </BehaviorTree>
+</root>

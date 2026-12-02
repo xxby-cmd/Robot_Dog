@@ -24,6 +24,26 @@ def depth_array(message):
     return np.frombuffer(bytes(message.data), dtype=dtype).reshape(message.height, message.step // 4)[:, :message.width]
 
 
+def depth_points(message, camera_info, stride=4):
+    """Measured optical XYZ from the idealized, undistorted simulation camera."""
+    values=depth_array(message)
+    if (camera_info.width,camera_info.height)!=(message.width,message.height) or camera_info.header.frame_id!=message.header.frame_id:
+        raise ValueError('Depth image and calibration geometry do not match')
+    k=np.asarray(camera_info.k,dtype=float).reshape(3,3)
+    distortion=np.asarray(camera_info.d,dtype=float)
+    if (not np.isfinite(k).all() or not np.isfinite(distortion).all() or np.any(np.abs(distortion)>1e-8)
+            or k[0,0]<=0 or k[1,1]<=0 or not np.allclose(k[2],[0.,0.,1.]) or stride<1):
+        raise ValueError('A valid undistorted optical calibration is required')
+    if not np.any(np.isfinite(values)&(values>0)):
+        raise ValueError('No valid depth measurements')
+    z=values[::stride,::stride]
+    v,u=np.mgrid[0:message.height:stride,0:message.width:stride]
+    rays=np.stack((u,v,np.ones_like(u)),axis=-1)@np.linalg.inv(k).T
+    measured=np.isfinite(z)&(z>0)
+    if not np.any(measured):raise ValueError('No valid sampled depth measurements')
+    return rays[measured]*z[measured,None]
+
+
 def centre_depth(message, radius=4):
     values = depth_array(message)
     y, x = message.height // 2, message.width // 2

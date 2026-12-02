@@ -12,7 +12,7 @@ import threading
 import time
 import tkinter as tk
 from panel_surface import PanelSurface
-from tkinter import filedialog
+from tkinter import filedialog, ttk
 
 import numpy as np
 import rclpy
@@ -22,6 +22,9 @@ from sensor_msgs.msg import LaserScan
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from tf2_ros import Buffer, TransformListener, TransformException
 from slam_session import MAPS, save_session, load_session
+from navigation_session import NavigationSession
+from exploration_session import ExplorationSession
+from navigation_core import pixel_goal, world_pixel, validate_goal, map_yaw
 
 
 def main(parent=None, compact=False):
@@ -30,8 +33,9 @@ def main(parent=None, compact=False):
         fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
     except BlockingIOError:
         return
-    panel = PanelSurface(parent, 'Go2 · SLAM 建图', 760, 690)
-    node = rclpy.create_node('robotdog_mapping_panel')
+    panel = PanelSurface(parent, 'Go2 · 建图与导航', 760, 690)
+    node = rclpy.create_node('robotdog_mapping_panel',parameter_overrides=[rclpy.parameter.Parameter('use_sim_time',value=True)])
+    navigation = NavigationSession(node)
     stop_pub = node.create_publisher(Twist,'/cmd_vel',10)
     frames, received = {}, {}
 
@@ -51,16 +55,26 @@ def main(parent=None, compact=False):
     messages = queue.Queue()
     status = tk.StringVar(value='先在行走面板启动传感器仿真，再点击“开始建图”。')
     detail = tk.StringVar(value='等待激光与里程计')
-    tk.Label(root,text='SLAM 建图',font=('Noto Sans CJK SC',12 if compact else 18,'bold')).pack(pady=(3,1) if compact else (10,4))
-    tk.Label(root,text='白：空地 · 黑：障碍 · 灰：未知 · 箭头：估计位置',font=('Noto Sans CJK SC',9)).pack()
+    tk.Label(root,text='建图与导航',font=('Noto Sans CJK SC',12 if compact else 18,'bold')).pack(pady=(3,1) if compact else (10,4))
+    tk.Label(root,text='白：空地 · 黑：障碍 · 绿：路线 · 蓝：位置 · 红：目标 · 橙：探索点',font=('Noto Sans CJK SC',9),wraplength=320 if compact else 700).pack()
     canvas = tk.Canvas(root,bg='#adb5bd',highlightthickness=0)
     footer = tk.Frame(root)
     footer.pack(side='bottom',fill='x',padx=6,pady=3)
-    controls = tk.Frame(footer)
+    tabs=ttk.Notebook(footer)
+    tabs.pack(fill='x')
+    mapping_tab,nav_tab,explore_tab=tk.Frame(tabs),tk.Frame(tabs),tk.Frame(tabs)
+    tabs.add(mapping_tab,text='建图与保存')
+    tabs.add(nav_tab,text='自动导航')
+    tabs.add(explore_tab,text='自动探索')
+    controls = tk.Frame(mapping_tab)
     controls.pack(fill='x',pady=2)
     buttons = []
     canvas.pack(fill='both',expand=True,padx=6,pady=3)
     last_map, photo = None, None
+    selecting=False
+    goal_values=[tk.StringVar(value='0') for _ in range(3)]
+    nav_status=tk.StringVar(value=navigation.text)
+    trajectory=[]
 
     def pose():
         transform = buffer.lookup_transform('map','base_footprint',rclpy.time.Time())
@@ -68,8 +82,85 @@ def main(parent=None, compact=False):
         return p.x,p.y,math.atan2(2*(q.w*q.z+q.x*q.y),1-2*(q.y*q.y+q.z*q.z))
 
     def stop_motion():
+        exploration.stop('地图操作已停止探索。',cancel=False)
         for _ in range(3):
             stop_pub.publish(Twist())
+
+    def exploration_snapshot():
+        if busy:raise RuntimeError('正在保存或加载地图')
+        if 'map' not in frames or time.monotonic()-received.get('map',0)>10 or time.monotonic()-received.get('scan',0)>3 or time.monotonic()-received.get('odom',0)>3:
+            raise RuntimeError('等待新鲜地图、激光与里程计')
+        try:return frames['map'],pose()
+        except TransformException as error:raise RuntimeError('等待有效地图定位') from error
+
+    exploration=ExplorationSession(navigation,exploration_snapshot)
+    panel.exploration=exploration
+    explore_radius=tk.StringVar(value='6');explore_minutes=tk.StringVar(value='10')
+    explore_status=tk.StringVar(value=exploration.text)
+    explore_fields=tk.Frame(explore_tab);explore_fields.pack(fill='x',pady=2)
+    for label,value in [('半径 米',explore_radius),('时长 分',explore_minutes)]:
+        tk.Label(explore_fields,text=label).pack(side='left',padx=2)
+        tk.Entry(explore_fields,textvariable=value,width=5).pack(side='left',padx=2)
+    def begin_exploration():
+        exploration.start(explore_radius.get(),explore_minutes.get())
+    def prepare_exploration():
+        # Use the same real mapper/stop path; preparation never drives the dog.
+        stop_motion()
+        start()
+        exploration.text='起步准备：已请求建图。先低速前后补充局部地图，再点开始探索；也可近保存位置加载地图。'
+    explore_actions=tk.Frame(explore_tab);explore_actions.pack(fill='x',pady=2)
+    for col,(label,action) in enumerate([('起步准备',prepare_exploration),('开始探索',begin_exploration),('停止探索',exploration.stop)]):
+        tk.Button(explore_actions,text=label,command=action,width=1).grid(row=0,column=col,sticky='ew',padx=1)
+        explore_actions.columnconfigure(col,weight=1,uniform='exploration')
+    tk.Label(explore_tab,textvariable=explore_status,wraplength=320 if compact else 700,justify='left').pack(fill='x',padx=4,pady=3)
+
+    def start_navigation():
+        if 'map' not in frames or time.monotonic()-received.get('odom',0)>3:
+            navigation.text='请先开始建图，等待地图和新鲜里程计。'
+            return
+        navigation.start()
+
+    def select_goal():
+        nonlocal selecting
+        exploration.stop('手动选点已停止探索。')
+        selecting=True
+        canvas.configure(cursor='crosshair')
+        navigation.text='点击地图中的已知空地，然后发送目标。'
+
+    def choose_goal(event):
+        nonlocal selecting
+        if not selecting:return
+        try:
+            grid=frames['map']
+            x,y=pixel_goal(event.x,event.y,canvas.winfo_width(),canvas.winfo_height(),grid.info)
+            yaw=pose()[2]
+            validate_goal(x,y,yaw,grid)
+            for field,value in zip(goal_values,(x,y,math.degrees(yaw))):field.set(format(value,'.4f'))
+            selecting=False;canvas.configure(cursor='')
+            navigation.text='目标已选择；点击“发送目标”开始规划和行走。'
+        except (ValueError,KeyError,TransformException) as error:
+            navigation.text=str(error)
+
+    def send_goal():
+        exploration.stop('手动目标已停止探索。')
+        try:
+            x,y,degrees=[float(field.get()) for field in goal_values]
+            target=validate_goal(x,y,math.radians(degrees),frames['map'])
+        except (ValueError,KeyError) as error:
+            navigation.text='目标未发送：'+str(error);return
+        if navigation.send(target):trajectory.clear()
+
+    canvas.bind('<Button-1>',choose_goal)
+    fields=tk.Frame(nav_tab);fields.pack(fill='x',pady=2)
+    for label,value in zip(('X 米','Y 米','朝向°'),goal_values):
+        tk.Label(fields,text=label).pack(side='left',padx=2)
+        tk.Entry(fields,textvariable=value,width=6).pack(side='left',padx=2)
+    nav_actions=tk.Frame(nav_tab);nav_actions.pack(fill='x',pady=2)
+    for index,(text,callback) in enumerate([('启动导航',start_navigation),('地图选点',select_goal),
+                                          ('发送目标',send_goal),('取消导航',lambda:(exploration.stop(),navigation.cancel()))]):
+        tk.Button(nav_actions,text=text,command=callback,width=1,pady=2).grid(row=0,column=index,sticky='ew',padx=1)
+        nav_actions.columnconfigure(index,weight=1,uniform='navigation')
+    tk.Label(nav_tab,textvariable=nav_status,wraplength=320 if compact else 700,justify='left').pack(fill='x',padx=4,pady=3)
 
     def work(operation):
         nonlocal busy
@@ -132,7 +223,11 @@ def main(parent=None, compact=False):
         stop_motion()
         directory = MAPS/datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
         status.set('正在保存栅格地图和可继续建图的会话……')
-        work(lambda worker:'已保存：'+str(save_session(worker,directory,current_pose)))
+        def operation(worker):
+            saved=save_session(worker,directory,current_pose)
+            worker.get_logger().info('Saved map session: '+str(saved))
+            return '已保存：地图和完整建图会话。'
+        work(operation)
 
     def load():
         path = filedialog.askopenfilename(parent=root,title='在保存位置附近加载地图并继续建图',
@@ -141,7 +236,11 @@ def main(parent=None, compact=False):
             return
         stop_motion()
         status.set('正在加载地图；机器狗需接近该会话保存时的位置和朝向……')
-        work(lambda worker:'已加载，可继续建图：'+str(load_session(worker,path)))
+        def operation(worker):
+            loaded=load_session(worker,path)
+            worker.get_logger().info('Loaded map session: '+str(loaded))
+            return '已加载，可继续建图。'
+        work(operation)
 
     for index,(label,command) in enumerate([('开始建图',start),('保存地图',save),('加载并继续',load),('停止建图',stop)]):
         button = tk.Button(controls,text=label,command=command,width=11,pady=2 if compact else 7)
@@ -152,7 +251,7 @@ def main(parent=None, compact=False):
         buttons.append(button)
     controls.columnconfigure((0,1),weight=1)
     tk.Label(footer,textvariable=detail,wraplength=400).pack(fill='x',pady=2)
-    tk.Label(footer,textvariable=status,wraplength=400,justify='left').pack(padx=12,pady=5)
+    tk.Label(mapping_tab,textvariable=status,wraplength=400,justify='left').pack(padx=6,pady=3)
     if not compact:
         tk.Label(footer,text='方向控制沿用行走面板；加载前先开始建图，并保持在保存位置附近。\n地图保存在本机 Ubuntu 的 ~/.local/share/robotdog/maps/',
              wraplength=720).pack(pady=(2,10))
@@ -160,15 +259,22 @@ def main(parent=None, compact=False):
     def resize(event):
         if event.widget is not root:
             return
-        for widget in footer.winfo_children():
-            if isinstance(widget,tk.Label):
-                widget.configure(wraplength=max(160,event.width-16))
+        def labels(parent):
+            for widget in parent.winfo_children():
+                if isinstance(widget,tk.Label):widget.configure(wraplength=max(160,event.width-16))
+                else:labels(widget)
+        labels(footer)
     root.bind('<Configure>',resize,add='+')
 
     def tick():
         nonlocal last_map,photo,busy
         for _ in range(60):
             panel.spin(1)
+        navigation.poll()
+        exploration.poll()
+        nav_status.set(navigation.text)
+        area=f' · 已观测 {exploration.area:.1f} ㎡' if exploration.initial_area is not None else ''
+        explore_status.set(exploration.text+area)
         while not messages.empty():
             kind,text = messages.get_nowait()
             if kind == 'status':
@@ -205,10 +311,12 @@ def main(parent=None, compact=False):
                 ox=(width-info.width*scale)/2
                 oy=(height-info.height*scale)/2
                 # OccupancyGrid from SLAM Toolbox has an axis-aligned origin.
-                px=ox+(x-info.origin.position.x)/info.resolution*scale
-                py=oy+(info.height-(y-info.origin.position.y)/info.resolution)*scale
-                canvas.create_line(px,py,px+16*math.cos(yaw),py-16*math.sin(yaw),
+                px,py=world_pixel(x,y,width,height,info)
+                local_yaw=yaw-map_yaw(info)
+                canvas.create_line(px,py,px+16*math.cos(local_yaw),py-16*math.sin(local_yaw),
                     fill='#1769aa',width=4,arrow='last',tags='robot')
+                if navigation.result_pending and (not trajectory or math.hypot(x-trajectory[-1][0],y-trajectory[-1][1])>.025):
+                    trajectory.append((x,y));trajectory[:]=trajectory[-2000:]
                 position=f'估计位置 {x:.2f}, {y:.2f} 米'
             except TransformException:
                 position='等待地图坐标'
@@ -216,9 +324,25 @@ def main(parent=None, compact=False):
             detail.set((f'{message.info.resolution:g} 米/格 · {position}' if compact else
                         f'{message.info.width}×{message.info.height} 格 · {message.info.resolution:g} 米/格 · '+
                         f'{position} · 地图更新于 {age:.1f} 秒前'))
+            canvas.delete('navigation')
+            for candidate in exploration.candidates:
+                ex,ey=world_pixel(*candidate['target'][:2],width,height,message.info)
+                canvas.create_oval(ex-3,ey-3,ex+3,ey+3,outline='#c47700',width=2,tags='navigation')
+            for points,color in [([(p.pose.position.x,p.pose.position.y) for p in navigation.path.poses] if navigation.path else [],'#248c40'),(trajectory,'#00a8c8')]:
+                pixels=[world_pixel(x,y,width,height,message.info) for x,y in points]
+                if len(pixels)>1:canvas.create_line(*[value for point in pixels for value in point],fill=color,width=2,tags='navigation')
+            try:
+                x,y=exploration.target[:2] if exploration.active and exploration.target else (float(goal_values[0].get()),float(goal_values[1].get()))
+                if not all(math.isfinite(v) for v in (x,y)):raise ValueError('Invalid display coordinate')
+                px,py=world_pixel(x,y,width,height,message.info)
+                canvas.create_oval(px-4,py-4,px+4,py+4,fill='#dc3d3d',outline='white',tags='navigation')
+            except ValueError:pass
         elif process is not None and process.poll() is not None:
             status.set('建图进程已退出，请查看 ~/.ros/slam.log；可重新开始。')
         if closing and not busy:
+            if not navigation.stopped():
+                panel.after(100,tick)
+                return
             if process is not None and process.poll() is None:
                 stop()
                 panel.after(100,tick)
@@ -230,7 +354,9 @@ def main(parent=None, compact=False):
 
     def close():
         nonlocal closing
+        exploration.close()
         stop_motion()
+        navigation.close()
         if not busy and process is not None and process.poll() is None:
             stop()
         closing=True

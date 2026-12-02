@@ -48,7 +48,7 @@ def main():
     root.title('Go2 · 演示总览')
     width,height=min(1440,root.winfo_screenwidth()-24),min(900,root.winfo_screenheight()-72)
     root.geometry(f'{width}x{height}+8+28')
-    root.minsize(1000,640)
+    root.minsize(1000,650)
     root.configure(bg='#e8edf3')
     root.option_add('*Font',('Noto Sans CJK SC',10))
     toolbar=tk.Frame(root,bg='#11283f')
@@ -74,8 +74,8 @@ def main():
     controls=tk.Frame(left,bg='#f5f7fa')
     controls.pack(side='bottom',fill='x')
     map_host,vision_host=tk.Frame(right),tk.Frame(right)
-    right.add(map_host,minsize=240,stretch='always',height=int(height*.43))
-    right.add(vision_host,minsize=285,stretch='always',height=int(height*.48))
+    right.add(map_host,minsize=340,stretch='always',height=int(height*.55))
+    right.add(vision_host,minsize=210,stretch='always',height=int(height*.37))
     spec=importlib.util.spec_from_file_location('robotdog_walking_panel',Path(__file__).with_name('robot-dog-panel.py'))
     walking=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(walking)
@@ -155,7 +155,7 @@ def main():
                     attached=viewport.attach(native.winfo_id(),native.winfo_width(),native.winfo_height())
                     if attached:
                         waiting.place_forget()
-                        view_status.set('三维实景 · 实时建图 · 相机检测')
+                        view_status.set('三维实景 · 建图导航 · 相机检测')
                 except RuntimeError as error:
                     viewport.detach()
                     view_status.set(str(error))

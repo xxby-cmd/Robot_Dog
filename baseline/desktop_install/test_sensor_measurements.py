@@ -9,7 +9,7 @@ except ImportError:
     np=None
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'go2_jazzy'))
 if np is not None:
-    from sensor_measurements import (centre_depth, depth_array, forward_clearance, motion_metrics,
+    from sensor_measurements import (centre_depth, depth_array, depth_points, forward_clearance, motion_metrics,
                                      plane_intersections, rotation, motion_sequence, cumulative_motion_metrics, stream_timing)
 
 
@@ -26,6 +26,46 @@ class MeasurementsTests(unittest.TestCase):
             image=self.image(endian)
             self.assertEqual(depth_array(image).shape,(9,9))
             self.assertEqual(centre_depth(image),2.5)
+
+    def calibration(self,image):
+        image.header=SimpleNamespace(frame_id='camera_optical')
+        return SimpleNamespace(width=image.width,height=image.height,header=image.header,
+            k=[100.,0.,4.,0.,100.,4.,0.,0.,1.],d=[0.]*5)
+
+    def test_depth_xyz_uses_metric_optical_z_and_calibration(self):
+        image=self.image();info=self.calibration(image)
+        points=depth_points(image,info,stride=1)
+        self.assertEqual(points.shape,(81,3))
+        np.testing.assert_allclose(points[40],[0.,0.,2.5],atol=1e-8)
+        np.testing.assert_allclose(points[0],[-.1,-.1,2.5],atol=1e-8)
+        info.k[1]=20.
+        np.testing.assert_allclose(depth_points(image,info,stride=1)[0],[-.08,-.1,2.5],atol=1e-8)
+
+    def test_missing_depth_is_not_published_as_empty_free_space(self):
+        image=self.image();info=self.calibration(image)
+        image.data=np.full((9,12),np.nan,dtype='<f4').tobytes()
+        with self.assertRaises(ValueError):depth_points(image,info)
+
+    def test_invalid_pixels_are_filtered_before_xyz_arithmetic(self):
+        image=self.image();info=self.calibration(image)
+        values=np.full((9,12),np.inf,dtype='<f4');values[4,4]=.4;image.data=values.tobytes()
+        with np.errstate(invalid='raise'):
+            points=depth_points(image,info,stride=1)
+        self.assertEqual(points.shape,(1,3));np.testing.assert_allclose(points[0],[0.,0.,.4],atol=1e-7)
+
+    def test_sparse_valid_pixels_outside_sample_grid_do_not_renew_health(self):
+        image=self.image();info=self.calibration(image)
+        values=np.full((9,12),np.nan,dtype='<f4');values[1,1]=.4;image.data=values.tobytes()
+        with self.assertRaises(ValueError):depth_points(image,info,stride=4)
+
+    def test_depth_calibration_mismatch_or_distortion_is_rejected(self):
+        for fault in ['frame','dimensions','distortion','focal']:
+            image=self.image();info=self.calibration(image)
+            if fault=='frame':info.header=SimpleNamespace(frame_id='different')
+            elif fault=='dimensions':info.width+=1
+            elif fault=='distortion':info.d[0]=.01
+            else:info.k[0]=0.
+            with self.assertRaises(ValueError):depth_points(image,info)
 
     def test_empty_bad_and_invalid_depth_never_becomes_zero_distance(self):
         image=self.image()

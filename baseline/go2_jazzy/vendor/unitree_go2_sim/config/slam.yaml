@@ -31,6 +31,9 @@ slam_toolbox:
     use_scan_barycenter: true
     minimum_travel_distance: 0.10
     minimum_travel_heading: 0.10
+    # Jazzy 2.8.5 otherwise gates scans by translation before the mapper.
+    # Honor the existing angular threshold during real in-place observation.
+    check_min_dist_and_heading_precisely: true
     scan_buffer_size: 10
     scan_buffer_maximum_scan_distance: 10.0
     link_match_minimum_response_fine: 0.1

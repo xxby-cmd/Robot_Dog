@@ -46,6 +46,13 @@ def command_line(config):
             '-qmp', f'tcp:127.0.0.1:{config["qmp_port"]},server=on,wait=off', '-rtc', 'base=utc']
     args += (['-device', 'virtio-vga', '-display', 'none'] if config.get('headless') else
              ['-device', 'virtio-vga-gl', '-display', config['display']+',gl=on'])
+    direct = [config.get(key) for key in ('guest_kernel','guest_initrd','guest_kernel_append')]
+    if any(direct):
+        if not all(isinstance(value,str) and value for value in direct):
+            raise ValueError('临时内核启动需要同时指定内核、initrd与原系统启动参数')
+        if not all(Path(path).is_file() for path in direct[:2]):
+            raise ValueError('临时启动内核或initrd不存在')
+        args += ['-kernel',direct[0],'-initrd',direct[1],'-append',direct[2]]
     return args
 
 def start(config, progress=None):

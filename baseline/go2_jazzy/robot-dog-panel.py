@@ -12,11 +12,13 @@ import tkinter as tk
 from tkinter.scrolledtext import ScrolledText
 import teleop_settings
 from panel_surface import PanelSurface
+from process_lifecycle import stop_tree
 
 os.environ['ROS_DOMAIN_ID'] = '42'
 import rclpy
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import JointState, Imu
+from std_msgs.msg import Bool
 from controller_manager_msgs.srv import ListControllers
 
 def main(parent=None, compact=False):
@@ -31,6 +33,7 @@ def main(parent=None, compact=False):
     panel = PanelSurface(parent, 'Go2 行走与传感器 · ROS2 CHAMP', 430, 700)
     node = rclpy.create_node('go2_graphical_teleop')
     publisher = node.create_publisher(Twist, '/cmd_vel', 10)
+    assist_publisher = node.create_publisher(Bool, '/robotdog/straight_assist_enabled', 10)
     controller_client = node.create_client(ListControllers, '/controller_manager/list_controllers')
     panel.attach(node)
     root = panel.root
@@ -92,11 +95,13 @@ def main(parent=None, compact=False):
         command.angular.z = turn
         publisher.publish(command)
 
-    def halt(event=None):
+    def halt(event=None, takeover=True):
         nonlocal target, stop_until
+        moving = target != (0.0, 0.0)
         target = (0.0, 0.0)
-        stop_until = time.monotonic() + 0.3
-        send(0.0, 0.0)
+        if takeover or moving:
+            stop_until = time.monotonic() + 0.3
+            send(0.0, 0.0)
 
     def motion_blocked():
         if stopping or not controller_ready or time.monotonic()-controller_since < 2 or time.monotonic() - last_joint_time > 2:
@@ -125,7 +130,7 @@ def main(parent=None, compact=False):
             return
         window = settings_window = tk.Toplevel(root)
         window.title('行走速度调参')
-        window.geometry('440x360')
+        window.geometry('440x430')
         window.transient(root.winfo_toplevel())
         window.configure(bg='#f5f7fa')
         tk.Label(window, text='行走速度', font=('Noto Sans CJK SC', 16, 'bold'), bg='#f5f7fa').pack(pady=(16, 10))
@@ -139,16 +144,23 @@ def main(parent=None, compact=False):
             value = fields[key] = tk.StringVar(value=str(speeds[key]))
             tk.Entry(form, textvariable=value, width=15).grid(row=row, column=1, padx=12)
             tk.Label(form, text=unit, bg='#f5f7fa').grid(row=row, column=2, sticky='w')
+        try:assist_value=teleop_settings.load_assist()
+        except (OSError,ValueError,KeyError,TypeError):assist_value=True
+        assist_choice=tk.BooleanVar(value=assist_value)
+        tk.Checkbutton(window,text='直行方向保持（使用里程计反馈纠偏）',variable=assist_choice,
+                       bg='#f5f7fa').pack(pady=4)
         feedback = tk.StringVar(value='数值不设上下限，可填零或负数；负值反转对应方向。保存后立即生效。')
         tk.Label(window, textvariable=feedback, wraplength=390, bg='#f5f7fa', fg='#334155').pack(pady=(12, 5))
         def apply():
             nonlocal speeds
             try:
                 updated = teleop_settings.save({key: value.get() for key, value in fields.items()})
+                teleop_settings.save_assist(assist_choice.get())
             except (ValueError, OSError) as error:
                 feedback.set('未保存：请输入有限数字，并确认配置可写入。')
                 return
             halt()
+            assist_publisher.publish(Bool(data=assist_choice.get()))
             speeds = updated
             for key, value in fields.items():
                 value.set(str(updated[key]))
@@ -161,6 +173,11 @@ def main(parent=None, compact=False):
             feedback.set('已填入默认值，点击“保存并应用”后生效。')
         actions = tk.Frame(window, bg='#f5f7fa')
         actions.pack(pady=10)
+        def demo_values():
+            for key,value in teleop_settings.DEMO_SPEEDS.items():fields[key].set(str(value))
+            assist_choice.set(True)
+            feedback.set('已填入低速演示值，仍可自由修改；点击保存后生效。')
+        tk.Button(window,text='填入演示参数',command=demo_values,pady=5).pack()
         tk.Button(actions, text='恢复默认值', command=defaults, width=12, pady=7).pack(side='left', padx=6)
         tk.Button(actions, text='保存并应用', command=apply, width=14, pady=7).pack(side='left', padx=6)
 
@@ -223,14 +240,15 @@ def main(parent=None, compact=False):
         stopping = True
         status.set('正在停止仿真……')
         current = process
-        os.killpg(current.pid, signal.SIGINT)
         def wait_exit():
             nonlocal process, stopping
             try:
-                current.wait(timeout=25)
-            except subprocess.TimeoutExpired:
-                os.killpg(current.pid, signal.SIGTERM)
-                current.wait(timeout=8)
+                stop_tree(current)
+            except (OSError,subprocess.SubprocessError,RuntimeError) as error:
+                stopping=False
+                detail=str(error)
+                panel.after(0,lambda:status.set('仿真停止未完成：'+detail))
+                return
             process = None
             stopping = False
             panel.after(0, lambda: status.set('仿真已停止。'))
@@ -341,7 +359,7 @@ def main(parent=None, compact=False):
     def check_focus():
         focused = root.focus_displayof()
         if focused is None or focused.winfo_toplevel() != root.winfo_toplevel():
-            halt()
+            halt(takeover=False)
 
     root.winfo_toplevel().bind('<FocusOut>', lambda event: panel.after_idle(check_focus))
 
@@ -388,7 +406,9 @@ def main(parent=None, compact=False):
 
     panel.after(50, tick)
     panel.after(4000, start)
-    panel.actions = {'follow': focus_robot, 'halt': halt, 'start': start, 'motion_ready': lambda: motion_blocked() is None}
+    panel.actions = {'follow': focus_robot, 'halt': halt, 'start': start,
+                     'move_action': move_action, 'tune_speeds': tune_speeds,
+                     'motion_ready': lambda: motion_blocked() is None}
     return panel.run(close)
 
 

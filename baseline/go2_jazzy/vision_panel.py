@@ -184,12 +184,12 @@ def main(parent=None, compact=False):
             scene_results.put(message)
         threading.Thread(target=work,daemon=True).start()
 
-    begin = tk.Button(actions, text='开始检测', width=12, pady=2 if compact else 7, command=start)
+    begin = tk.Button(actions, text='开始检测', width=1 if compact else 12, pady=2 if compact else 7, command=start)
     begin.pack(side='left',padx=3,expand=True,fill='x')
-    tk.Button(actions, text='停止检测', width=12, pady=2 if compact else 7, command=stop).pack(side='left',padx=3,expand=True,fill='x')
-    add_scene = tk.Button(demos,text='添加示例椅子',width=16,command=lambda:scene('add'))
+    tk.Button(actions, text='停止检测', width=1 if compact else 12, pady=2 if compact else 7, command=stop).pack(side='left',padx=3,expand=True,fill='x')
+    add_scene = tk.Button(demos,text='添加示例椅子',width=1 if compact else 16,command=lambda:scene('add'))
     add_scene.pack(side='left',padx=3,expand=True,fill='x')
-    remove_scene = tk.Button(demos,text='移除示例椅子',width=16,command=lambda:scene('remove'))
+    remove_scene = tk.Button(demos,text='移除示例椅子',width=1 if compact else 16,command=lambda:scene('remove'))
     remove_scene.pack(side='left',padx=3,expand=True,fill='x')
 
     def tick():

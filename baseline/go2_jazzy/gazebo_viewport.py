@@ -2,6 +2,7 @@
 import ctypes as C
 import ctypes.util
 from pathlib import Path
+from process_lifecycle import project_gazebo
 
 
 class GazeboViewport:
@@ -74,8 +75,11 @@ class GazeboViewport:
                 pids=self.property(window,'_NET_WM_PID') or []
                 if title!='Gazebo Sim' or len(pids)!=1:
                     continue
-                command=Path(f'/proc/{pids[0]}/cmdline').read_bytes().replace(b'\0',b' ').strip()
-                if command.startswith(b'gz sim gui'):
+                args=Path(f'/proc/{pids[0]}/cmdline').read_bytes().split(bytes([0]))
+                # Both the older combined CLI and the explicit -g entry use the
+                # same native view; the latter must match our exact GUI config.
+                legacy=args and args[0].rstrip()==b'gz sim gui'
+                if legacy or project_gazebo(args,'',str(Path.home()/'bin/walking.gui.config')):
                     matches.append(window)
             except (OSError,RuntimeError):
                 continue

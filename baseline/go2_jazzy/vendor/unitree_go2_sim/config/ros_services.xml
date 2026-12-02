@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<dds xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <profiles>
+    <!-- Only service response writers: the default 100ms discovery race budget
+         has dropped lifecycle replies during actual VM startup. No topic,
+         history, transport or publication-mode defaults are replaced. -->
+    <publisher profile_name="service">
+      <qos>
+        <reliability>
+          <kind>RELIABLE</kind>
+          <max_blocking_time><sec>2</sec><nanosec>0</nanosec></max_blocking_time>
+        </reliability>
+      </qos>
+    </publisher>
+  </profiles>
+</dds>

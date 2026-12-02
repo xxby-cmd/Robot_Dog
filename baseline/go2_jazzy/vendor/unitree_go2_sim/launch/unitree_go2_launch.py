@@ -8,6 +8,8 @@ from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
     ExecuteProcess,
+    GroupAction,
+    SetEnvironmentVariable,
     IncludeLaunchDescription,
     TimerAction,
 )
@@ -132,7 +134,7 @@ def generate_launch_description():
             {"hardware_connected": False},
             {"close_loop_odom": True},
         ],
-        remappings=[("/cmd_vel/smooth", "/cmd_vel")],
+        remappings=[("/cmd_vel/smooth", "/robotdog/drive_cmd_vel")],
     )
 
     foot_contacts_bridge_node = Node(
@@ -215,15 +217,16 @@ def generate_launch_description():
     
     pkg_ros_gz_sim = get_package_share_directory('ros_gz_sim')
     
-    # Setup to launch the simulator and Gazebo world
-    gz_sim = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(pkg_ros_gz_sim, 'launch', 'gz_sim.launch.py')),
-        launch_arguments={
-            'gz_args': [LaunchConfiguration('world'), PythonExpression(["' -s' if '", LaunchConfiguration('gui'), "' == 'false' else ' --gui-config /home/robot/bin/walking.gui.config'"])]  # Add -r flag to start unpaused
-        }.items(),
-    )
-    
+    # Start the physical server directly: the combined CLI waits for a one-shot
+    # GUI /gazebo/starting_world message, which has stalled before world creation.
+    # A separate native GUI attaches to the same server, with the same renderer.
+    gz_source=PythonLaunchDescriptionSource(os.path.join(pkg_ros_gz_sim,'launch','gz_sim.launch.py'))
+    gz_sim=GroupAction(actions=[IncludeLaunchDescription(gz_source,
+        launch_arguments={'gz_args':[LaunchConfiguration('world'),' -s']}.items())])
+    gz_gui=GroupAction(condition=IfCondition(LaunchConfiguration('gui')),actions=[
+        IncludeLaunchDescription(gz_source,launch_arguments={
+            'gz_args':'-g --gui-config /home/robot/bin/walking.gui.config'}.items())])
+
     # Spawn robot in Gazebo Sim
     gazebo_spawn_robot = Node(
         package='ros_gz_sim',
@@ -372,8 +375,10 @@ def generate_launch_description():
             # Parameters
             SetParameter(name="use_sim_time", value=use_sim_time),
 
+            SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE',os.environ.get('FASTRTPS_DEFAULT_PROFILES_FILE',os.path.join(unitree_go2_sim,'config/ros_services.xml'))),
             # Gazebo and robot nodes first
             gz_sim,
+            gz_gui,
             robot_state_publisher_node,
             gazebo_spawn_robot,
             gazebo_bridge,
@@ -383,6 +388,7 @@ def generate_launch_description():
             velodyne_bridge,
             
             # CHAMP controller nodes
+            ExecuteProcess(cmd=["python3", "/home/robot/bin/command_router.py"], output="screen"),
             quadruped_controller_node,
             ExecuteProcess(cmd=["python3", "/home/robot/bin/start_physics.py"], output="screen"),
             foot_contacts_bridge_node,

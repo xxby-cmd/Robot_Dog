@@ -1,0 +1,198 @@
+planner_server:
+  ros__parameters:
+    use_sim_time: true
+    expected_planner_frequency: 1.0
+    planner_plugins: [GridBased]
+    costmap_update_timeout: 2.0
+    GridBased:
+      plugin: nav2_navfn_planner::NavfnPlanner
+      use_astar: true
+      allow_unknown: false
+      tolerance: 0.1
+
+controller_server:
+  ros__parameters:
+    use_sim_time: true
+    controller_frequency: 20.0
+    costmap_update_timeout: 1.0
+    enable_stamped_cmd_vel: true
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.001
+    min_theta_velocity_threshold: 0.001
+    failure_tolerance: 0.5
+    progress_checker_plugins: [progress]
+    goal_checker_plugins: [goal]
+    controller_plugins: [FollowPath]
+    progress:
+      plugin: nav2_controller::SimpleProgressChecker
+      required_movement_radius: 0.12
+      movement_time_allowance: 20.0
+    goal:
+      plugin: nav2_controller::SimpleGoalChecker
+      xy_goal_tolerance: 0.18
+      yaw_goal_tolerance: 0.20
+      stateful: true
+    FollowPath:
+      plugin: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
+      desired_linear_vel: 0.12
+      lookahead_dist: 0.40
+      min_lookahead_dist: 0.40
+      max_lookahead_dist: 0.60
+      lookahead_time: 1.5
+      use_velocity_scaled_lookahead_dist: true
+      rotate_to_heading_angular_vel: 0.25
+      rotate_to_heading_min_angle: 0.35
+      use_rotate_to_heading: true
+      stateful: true
+      allow_reversing: false
+      # RPP clips around instantaneous gait odometry, not its previous command.
+      # Allow the bounded .25 rad/s heading request through measured gait jitter.
+      max_angular_accel: 20.0
+      transform_tolerance: 0.3
+      min_approach_linear_velocity: 0.06
+      approach_velocity_scaling_dist: 0.5
+      use_collision_detection: true
+      max_allowed_time_to_collision_up_to_carrot: 1.5
+      use_regulated_linear_velocity_scaling: true
+      use_cost_regulated_linear_velocity_scaling: true
+      cost_scaling_dist: 0.8
+      cost_scaling_gain: 0.5
+      inflation_cost_scaling_factor: 3.0
+      regulated_linear_scaling_min_radius: 0.7
+      regulated_linear_scaling_min_speed: 0.04
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      use_sim_time: true
+      global_frame: odom
+      robot_base_frame: base_footprint
+      update_frequency: 5.0
+      publish_frequency: 2.0
+      transform_tolerance: 0.3
+      rolling_window: true
+      width: 5
+      height: 5
+      resolution: 0.05
+      robot_radius: 0.60
+      track_unknown_space: true
+      plugins: [static_layer, obstacle_layer, inflation_layer]
+      static_layer:
+        plugin: nav2_costmap_2d::StaticLayer
+        map_subscribe_transient_local: true
+      obstacle_layer:
+        plugin: nav2_costmap_2d::ObstacleLayer
+        footprint_clearing_enabled: true
+        observation_sources: points
+        points:
+          topic: /navigation/obstacles
+          data_type: PointCloud2
+          clearing: true
+          marking: true
+          min_obstacle_height: 0.10
+          max_obstacle_height: 0.70
+          raytrace_max_range: 15.0
+          raytrace_min_range: 0.0
+          obstacle_max_range: 12.0
+          obstacle_min_range: 0.0
+      inflation_layer:
+        plugin: nav2_costmap_2d::InflationLayer
+        inflation_radius: 0.90
+        cost_scaling_factor: 3.0
+      always_send_full_costmap: true
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      use_sim_time: true
+      global_frame: map
+      robot_base_frame: base_footprint
+      update_frequency: 2.0
+      publish_frequency: 1.0
+      transform_tolerance: 0.3
+      resolution: 0.05
+      robot_radius: 0.60
+      track_unknown_space: true
+      plugins: [static_layer, obstacle_layer, inflation_layer]
+      static_layer:
+        plugin: nav2_costmap_2d::StaticLayer
+        map_subscribe_transient_local: true
+      obstacle_layer:
+        plugin: nav2_costmap_2d::ObstacleLayer
+        footprint_clearing_enabled: true
+        observation_sources: points
+        points:
+          topic: /navigation/obstacles
+          data_type: PointCloud2
+          clearing: true
+          marking: true
+          min_obstacle_height: 0.10
+          max_obstacle_height: 0.70
+          raytrace_max_range: 15.0
+          raytrace_min_range: 0.0
+          obstacle_max_range: 12.0
+          obstacle_min_range: 0.0
+      inflation_layer:
+        plugin: nav2_costmap_2d::InflationLayer
+        inflation_radius: 0.90
+        cost_scaling_factor: 3.0
+      always_send_full_costmap: true
+
+bt_navigator:
+  ros__parameters:
+    use_sim_time: true
+    global_frame: map
+    # BT replanning proximity only, NOT the controller's .18m arrival tolerance.
+    goal_reached_tol: 0.35
+    robot_base_frame: base_footprint
+    odom_topic: /odom
+    bt_loop_duration: 20
+    default_server_timeout: 100
+    wait_for_service_timeout: 5000
+    action_server_result_timeout: 900.0
+    navigators: [navigate_to_pose]
+    navigate_to_pose:
+      plugin: nav2_bt_navigator::NavigateToPoseNavigator
+    error_code_names: [compute_path_error_code, follow_path_error_code]
+
+collision_monitor:
+  ros__parameters:
+    use_sim_time: true
+    enable_stamped_cmd_vel: true
+    base_frame_id: base_footprint
+    odom_frame_id: odom
+    cmd_vel_in_topic: /navigation/cmd_vel_raw
+    cmd_vel_out_topic: /navigation/cmd_vel
+    state_topic: /navigation/collision_state
+    transform_tolerance: 0.3
+    # A dedicated measured odom-frame cloud + latest available base TF keeps
+    # motion compensation without waiting for an unpublished current-time TF.
+    # Sensor delivery is ~.10s old, plus its .10s measurement period.
+    source_timeout: 0.25
+    base_shift_correction: false
+    stop_pub_timeout: 2.0
+    polygons: [BodyStop]
+    BodyStop:
+      type: circle
+      radius: 0.68
+      action_type: stop
+      min_points: 4
+      visualize: true
+      polygon_pub_topic: /navigation/stop_zone
+      enabled: true
+    observation_sources: [points, depth_points]
+    points:
+      type: pointcloud
+      topic: /navigation/collision_obstacles
+      min_height: 0.10
+      max_height: 0.70
+      use_global_height: false
+      enabled: true
+    # RGB-D supplies measured frontal points inside the L1's .8m near blind zone.
+    depth_points:
+      type: pointcloud
+      topic: /navigation/depth_obstacles
+      min_height: 0.10
+      max_height: 0.70
+      use_global_height: false
+      enabled: true

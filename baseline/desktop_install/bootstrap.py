@@ -60,65 +60,30 @@ def update_project(config, progress=None, allow_pending=False):
             subprocess.run(vm.ssh_args(config)+['cat > '+shlex.quote(remote_archive)], stdin=stream, check=True,
                            timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         script = r'''python3 - <<'PY'
-import os, signal, subprocess, time, tarfile, shutil, tempfile
+import os, signal, subprocess, time, tarfile, shutil, tempfile, types
 from pathlib import Path
 home = Path.home()
-def alive(pid):
-    try:
-        return (Path('/proc',str(pid),'stat').read_text().rsplit(')',1)[1].split()[0] != 'Z')
-    except FileNotFoundError:
-        return False
-launchers, panels, processes = [], [], {}
-ui_paths = {str(home/'bin'/name).encode() for name in ('demo_workspace.py','robot-dog-panel.py','sensor_viewer.py','slam_panel.py','vision_panel.py')}
-for entry in Path('/proc').iterdir():
-    if not entry.name.isdigit(): continue
-    try:
-        args = (entry/'cmdline').read_bytes().split(bytes([0]))
-        stat = (entry/'stat').read_text().rsplit(')',1)[1].split()
-    except OSError: continue
-    processes[int(entry.name)] = (int(stat[1]), args)
-    if len(args)>3 and args[1:4]==[b'/opt/ros/jazzy/bin/ros2',b'launch',b'unitree_go2_sim']:
-        launchers.append(int(entry.name))
-    if len(args)>1 and args[1] in ui_paths:
-        panels.append(int(entry.name))
-    if len(args)>1 and args[1] == str(home/'bin/yolo_node.py').encode():
-        launchers.append(int(entry.name))
-# Gazebo starts its server/GUI in separate process groups. Retain the exact
-# descendants before launch exits, including an orphan from an older update.
-world = str(home/'ros2_ws/install/unitree_go2_description/share/unitree_go2_description/worlds/default.sdf').encode()
-owned = set(launchers)
-owned.update(pid for pid, (_, args) in processes.items()
-             if world in args or (args and args[0].startswith(b'gz sim ') and world in args[0]))
-while True:
-    children = {pid for pid, (parent, _) in processes.items() if parent in owned}
-    if children <= owned: break
-    owned.update(children)
-for pid in launchers:
-    try: os.kill(pid, signal.SIGINT)
-    except ProcessLookupError: pass
-time.sleep(2)
-for pid in owned:
-    try:
-        current = Path('/proc',str(pid),'cmdline').read_bytes().split(bytes([0]))
-        if current == processes[pid][1]: os.kill(pid,signal.SIGINT)
-    except (ProcessLookupError,FileNotFoundError): pass
-deadline = time.monotonic()+40
-while any(alive(pid) for pid in owned):
-    if time.monotonic()>deadline: raise RuntimeError('Simulation has not stopped; source preserved')
-    time.sleep(.2)
-for pid in panels:
-    try: os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError: pass
-deadline = time.monotonic()+4
-while any(alive(pid) for pid in panels) and time.monotonic()<deadline:
-    time.sleep(.1)
-for pid in panels:
-    path = Path('/proc',str(pid),'cmdline')
-    try:
-        current=path.read_bytes().split(bytes([0]))
-        if len(current)>1 and current[1] in ui_paths:
-            os.kill(pid,signal.SIGKILL)  # An older idle rclpy/Tk panel may retain its file lock.
-    except (ProcessLookupError,FileNotFoundError): pass
+# Use the same bounded shutdown implementation as the production walking panel.
+with tarfile.open(home/'.cache/robotdog-project-update.tar.gz') as archive:
+    helper=archive.extractfile('tools/process_lifecycle.py').read()
+lifecycle=types.ModuleType('robotdog_process_lifecycle')
+exec(compile(helper,'process_lifecycle.py','exec'),vars(lifecycle))
+identities=lifecycle.snapshot()
+processes={pid:(item['parent'],item['args']) for pid,item in identities.items()}
+launchers,panels=[],[]
+ui_paths={str(home/'bin'/name).encode() for name in ('demo_workspace.py','robot-dog-panel.py','sensor_viewer.py','slam_panel.py','vision_panel.py')}
+for pid,(_,args) in processes.items():
+    if len(args)>3 and args[1:4]==[b'/opt/ros/jazzy/bin/ros2',b'launch',b'unitree_go2_sim']:launchers.append(pid)
+    if len(args)>1 and args[1] in ui_paths:panels.append(pid)
+    if len(args)>1 and args[1]==str(home/'bin/yolo_node.py').encode():launchers.append(pid)
+world=str(home/'ros2_ws/install/unitree_go2_description/share/unitree_go2_description/worlds/default.sdf')
+gui=str(home/'bin/walking.gui.config')
+roots=set(launchers)
+# Recognize exact argument tokens, never a configuration-name substring.
+roots.update(pid for pid,(_,args) in processes.items() if lifecycle.project_gazebo(args,world,gui))
+owned=lifecycle.descendants(identities,roots)
+lifecycle.stop_processes(identities,owned)
+lifecycle.stop_processes(identities,panels,grace=4)
 source = home/'ros2_ws/src/go2_champ'
 backup = home/'.cache/robotdog-source-before-update.tar.gz'
 with tarfile.open(backup,'w:gz') as archive:
@@ -136,17 +101,27 @@ with tempfile.TemporaryDirectory(prefix='robotdog-update-',dir=home/'.cache') as
 print('Previous source preserved; new source and tools copied',flush=True)
 PY
 source /opt/ros/jazzy/setup.bash
-packages=(ros-jazzy-sensor-msgs-py python3-numpy ros-jazzy-slam-toolbox ros-jazzy-pointcloud-to-laserscan ros-jazzy-nav2-map-server ros-jazzy-vision-msgs python3-venv python3-pil.imagetk python3-coloredlogs python3-flatbuffers python3-packaging python3-protobuf python3-sympy)
+packages=(ros-jazzy-sensor-msgs-py python3-numpy ros-jazzy-slam-toolbox ros-jazzy-pointcloud-to-laserscan ros-jazzy-nav2-map-server ros-jazzy-vision-msgs python3-venv python3-pil.imagetk python3-coloredlogs python3-flatbuffers python3-packaging python3-protobuf python3-sympy ros-jazzy-nav2-planner ros-jazzy-nav2-controller ros-jazzy-nav2-navfn-planner ros-jazzy-nav2-regulated-pure-pursuit-controller ros-jazzy-nav2-bt-navigator ros-jazzy-nav2-lifecycle-manager ros-jazzy-nav2-collision-monitor)
 missing=()
 for package in "${packages[@]}"; do
   if [ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)" != 'install ok installed' ]; then
     missing+=("$package")
   fi
 done
+# Existing machines may already have an older package. The angular scan gate
+# used by this source is available in Jazzy 2.8.5; upgrade only this dependency.
+slam_version="$(dpkg-query -W -f='${Version}' ros-jazzy-slam-toolbox 2>/dev/null || true)"
+if [ -n "$slam_version" ] && ! dpkg --compare-versions "$slam_version" ge 2.8.5; then
+  missing+=(ros-jazzy-slam-toolbox)
+fi
 if [ "${#missing[@]}" -gt 0 ]; then
   sudo -n apt-get update
   sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
 fi
+dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ros-jazzy-slam-toolbox)" ge 2.8.5 || {
+  echo 'SLAM Toolbox 2.8.5 or newer is required for the configured angular scan admission.' >&2
+  exit 1
+}
 cd /home/robot/ros2_ws
 colcon build --parallel-workers 3 --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 '''
