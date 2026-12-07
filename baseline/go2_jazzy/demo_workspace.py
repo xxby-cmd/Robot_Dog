@@ -84,7 +84,7 @@ def main():
     views=[walking.main(controls,compact=True),slam_panel.main(map_host,compact=True)]
     def switch_page():
         views[1].actions['mode'](active_page.get())
-    for label,mode in [('建图','mapping'),('自主导航','navigation'),('自主探索','exploration')]:
+    for label,mode in [('建图','mapping'),('自主导航','navigation'),('自主探索','exploration'),('找物品','search')]:
         tk.Radiobutton(switcher,text=label,variable=active_page,value=mode,indicatoron=False,command=switch_page,pady=7,selectcolor='#dbeafe').pack(side='left',fill='x',expand=True,padx=2)
     tk.Button(toolbar,text='居中',command=views[0].actions['center']).pack(side='left',padx=4)
     children=[]

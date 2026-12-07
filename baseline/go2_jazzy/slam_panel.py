@@ -30,6 +30,8 @@ from tf2_ros import Buffer, TransformListener, TransformException
 from slam_session import MAPS, save_session, load_session
 from navigation_session import NavigationSession
 from exploration_session import ExplorationSession
+from object_search import ObjectSearch
+from object_search_core import LABELS
 from navigation_core import pixel_goal, world_pixel, validate_goal, map_yaw, fresh_timestamp
 
 
@@ -166,12 +168,12 @@ def main(parent=None, compact=False):
     footer.pack(side='bottom',fill='x',padx=6,pady=3)
     tabs=tk.Frame(footer) if compact else ttk.Notebook(footer)
     tabs.pack(fill='x')
-    mapping_tab,nav_tab,explore_tab=tk.Frame(tabs),tk.Frame(tabs),tk.Frame(tabs)
-    modes={'mapping':mapping_tab,'navigation':nav_tab,'exploration':explore_tab}
+    mapping_tab,nav_tab,explore_tab,search_tab=(tk.Frame(tabs) for _ in range(4))
+    modes={'mapping':mapping_tab,'navigation':nav_tab,'exploration':explore_tab,'search':search_tab}
     if compact:
         mapping_tab.pack(fill='x')
     else:
-        for name,label in [('mapping','建图与保存'),('navigation','自动导航'),('exploration','自动探索')]:
+        for name,label in [('mapping','建图与保存'),('navigation','自动导航'),('exploration','自动探索'),('search','找物品')]:
             tabs.add(modes[name],text=label)
     def set_mode(mode):
         nonlocal current_mode
@@ -180,7 +182,7 @@ def main(parent=None, compact=False):
             for page in modes.values():page.pack_forget()
             modes[mode].pack(fill='x')
         else:tabs.select(modes[mode])
-        display.set(preferred if mode=='mapping' else '2d')
+        display.set(preferred if mode=='mapping' else ('both' if mode=='search' else '2d'))
         show_maps()
     controls = tk.Frame(mapping_tab)
     controls.pack(fill='x',pady=2)
@@ -200,6 +202,7 @@ def main(parent=None, compact=False):
         return p.x,p.y,math.atan2(2*(q.w*q.z+q.x*q.y),1-2*(q.y*q.y+q.z*q.z))
 
     def stop_motion():
+        object_search.stop('地图操作已停止寻找。',cancel=False)
         exploration.stop('地图操作已停止探索。',cancel=False)
         for _ in range(3):
             stop_pub.publish(Twist())
@@ -220,6 +223,25 @@ def main(parent=None, compact=False):
 
     exploration=ExplorationSession(navigation,exploration_snapshot)
     panel.exploration=exploration
+    object_search=ObjectSearch(node,buffer,exploration,exploration_snapshot,
+                               lambda:detector_process is not None and detector_process.poll() is None and not detector_stop_time)
+    search_status=tk.StringVar(value=object_search.text)
+    search_label=tk.StringVar(value='椅子')
+    search_fields=tk.Frame(search_tab);search_fields.pack(fill='x',pady=2)
+    tk.Label(search_fields,text='寻找').pack(side='left',padx=4)
+    ttk.Combobox(search_fields,textvariable=search_label,values=list(LABELS),state='readonly',width=8).pack(side='left')
+    def begin_search():
+        if object_search.active:return
+        if exploration.active:
+            object_search.text='请先停止自主探索。';return
+        if not recognition.get():
+            recognition.set(True);toggle_recognition()
+        if detector_process is None or detector_stop_time:
+            object_search.text='识别未启动，请检查相机检测。';return
+        object_search.start(search_label.get(),explore_radius.get(),explore_minutes.get())
+    tk.Button(search_fields,text='开始寻找',command=begin_search).pack(side='left',expand=True,fill='x',padx=3)
+    tk.Button(search_fields,text='停止寻找',command=object_search.stop).pack(side='left',expand=True,fill='x',padx=3)
+    tk.Label(search_tab,textvariable=search_status,wraplength=400,justify='left').pack(fill='x',padx=4,pady=3)
     explore_radius=tk.StringVar(value='11' if os.environ.get('ROBOTDOG_SCENE')=='classroom' else '6');explore_minutes=tk.StringVar(value='10')
     explore_status=tk.StringVar(value=exploration.text)
     explore_fields=tk.Frame(explore_tab);explore_fields.pack(fill='x',pady=2)
@@ -227,6 +249,8 @@ def main(parent=None, compact=False):
         tk.Label(explore_fields,text=label).pack(side='left',padx=2)
         tk.Entry(explore_fields,textvariable=value,width=5).pack(side='left',padx=2)
     def begin_exploration():
+        if object_search.active:
+            exploration.text='请先停止寻找任务。';return
         exploration.start(explore_radius.get(),explore_minutes.get())
     def prepare_exploration():
         # Use the same real mapper/stop path; preparation never drives the dog.
@@ -247,6 +271,7 @@ def main(parent=None, compact=False):
 
     def select_goal():
         nonlocal selecting
+        object_search.stop('手动选点已停止寻找。')
         exploration.stop('手动选点已停止探索。')
         selecting=True
         display.set('2d');show_maps()
@@ -268,6 +293,7 @@ def main(parent=None, compact=False):
             navigation.text=str(error)
 
     def send_goal():
+        object_search.stop('手动目标已停止寻找。')
         exploration.stop('手动目标已停止探索。')
         try:
             if not map_is_fresh():raise ValueError('请先开始建图，等待新鲜地图。')
@@ -284,7 +310,7 @@ def main(parent=None, compact=False):
         tk.Entry(fields,textvariable=value,width=6).pack(side='left',padx=2)
     nav_actions=tk.Frame(nav_tab);nav_actions.pack(fill='x',pady=2)
     for index,(text,callback) in enumerate([('启动导航',start_navigation),('地图选点',select_goal),
-                                          ('发送目标',send_goal),('取消导航',lambda:(exploration.stop(),navigation.cancel()))]):
+                                          ('发送目标',send_goal),('取消导航',lambda:(object_search.stop(),exploration.stop(),navigation.cancel()))]):
         tk.Button(nav_actions,text=text,command=callback,width=1,pady=2).grid(row=0,column=index,sticky='ew',padx=1)
         nav_actions.columnconfigure(index,weight=1,uniform='navigation')
     tk.Label(nav_tab,textvariable=nav_status,wraplength=320 if compact else 700,justify='left').pack(fill='x',padx=4,pady=3)
@@ -415,7 +441,9 @@ def main(parent=None, compact=False):
         for _ in range(60):
             panel.spin(1)
         navigation.poll()
-        exploration.poll()
+        if object_search.active:object_search.poll()
+        else:exploration.poll()
+        search_status.set(object_search.text)
         nav_status.set(navigation.text)
         area=f' · 已观测 {exploration.area:.1f} ㎡' if exploration.initial_area is not None else ''
         explore_status.set(exploration.text+area)
@@ -526,6 +554,13 @@ def main(parent=None, compact=False):
                 px,py=world_pixel(x,y,width,height,message.info)
                 canvas.create_oval(px-4,py-4,px+4,py+4,fill='#dc3d3d',outline='white',tags='navigation')
             except ValueError:pass
+            if object_search.result is not None:
+                try:
+                    ox,oy=object_search.result['map_xyz'][:2]
+                    px,py=world_pixel(ox,oy,width,height,message.info)
+                    canvas.create_oval(px-6,py-6,px+6,py+6,fill='#a44dde',outline='white',tags='navigation')
+                    canvas.create_text(px,py-13,text=object_search.result['label'],fill='#8236a0',tags='navigation')
+                except ValueError:pass
         elif process is not None and process.poll() is not None:
             status.set('建图进程已退出，请查看 ~/.ros/slam.log；可重新开始。')
         if closing and not busy:
@@ -547,6 +582,7 @@ def main(parent=None, compact=False):
     def close():
         nonlocal closing
         recognition.set(False);stop_recognition()
+        object_search.stop('窗口关闭，寻找已停止。')
         exploration.close()
         stop_motion()
         navigation.close()
