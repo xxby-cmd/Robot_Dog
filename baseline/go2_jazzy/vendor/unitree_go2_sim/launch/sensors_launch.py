@@ -17,6 +17,7 @@ def generate_launch_description():
         ' disable_camera:=true disable_d455:=false disable_lidar_l1:=false disable_velodyne_lidar:=true']), value_type=str)
     return LaunchDescription([
         DeclareLaunchArgument('gui', default_value='true'),
+        DeclareLaunchArgument('world', default_value=os.path.join(description,'worlds/default.sdf')),
         DeclareLaunchArgument('camera_width', default_value='320'),
         DeclareLaunchArgument('camera_height', default_value='240'),
         DeclareLaunchArgument('camera_rate', default_value='10'),
@@ -24,7 +25,7 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_channels', default_value='16'),
         DeclareLaunchArgument('lidar_rate', default_value='10'),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(sim, 'launch/unitree_go2_launch.py')),
-            launch_arguments={'rviz': 'false', 'walking_only': 'true', 'gui': LaunchConfiguration('gui'),
+            launch_arguments={'rviz': 'false', 'walking_only': 'true', 'gui': LaunchConfiguration('gui'), 'world': LaunchConfiguration('world'),
                 'disable_camera': 'true', 'disable_d455': 'false', 'disable_lidar_l1': 'false',
                 'disable_velodyne_lidar': 'true',
                 **{name: LaunchConfiguration(name) for name in ('camera_width','camera_height','camera_rate',

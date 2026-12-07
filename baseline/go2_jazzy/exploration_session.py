@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import math
 import time
 from exploration_core import positive, search_frontiers, known_area, known_navigation_cost, map_signature
-from navigation_core import validate_goal
+from navigation_core import validate_goal, fresh_timestamp
 
 
 class ExplorationSession:
@@ -22,7 +22,7 @@ class ExplorationSession:
     def start(self,radius=6.,minutes=10.):
         if self.closed or self.active:return False
         try:
-            radius=positive(radius);seconds=positive(minutes)*60
+            radius=positive(radius);seconds=positive(positive(minutes)*60)
             grid,pose=self.snapshot()
             if not all(math.isfinite(v) for v in pose):raise ValueError('当前位置无效')
             if not self.nav.router or 'manual_revision' not in self.nav.router:
@@ -86,8 +86,9 @@ class ExplorationSession:
             self.stop('导航代价地图未更新，探索已停止。');return
         if self.phase=='navigating':
             if self.nav.phase=='arrived':
-                self.completed+=1;self.excluded.append(pose[:2]);self.phase='settling'
-                self.settled_at=now;self.arrival_map=id(grid);self.event('arrived',target=self.target,pose=pose)
+                self.completed+=1;self.failed=0;self.excluded.append(pose[:2]);self.phase='settling'
+                self.settled_at=now;self.arrival_clock=state.get('clock_seconds')
+                self.arrival_map=id(grid);self.event('arrived',target=self.target,pose=pose)
                 self.text=f'已到达 {self.completed} 个探索点，等待新地图……'
             elif self.nav.phase=='error' and self.nav.failure_kind=='planning':
                 self.failed+=1;self.excluded.append(self.target[:2]);self.phase='selecting'
@@ -98,7 +99,7 @@ class ExplorationSession:
             else:self.text=f'探索中 · 已到达 {self.completed} 个点 · '+self.nav.text
             return
         if self.phase=='settling':
-            if now-self.settled_at>12 and id(grid)==self.arrival_map:
+            if id(grid)==self.arrival_map and not fresh_timestamp(self.arrival_clock,state.get('clock_seconds'),3.):
                 self.stop('到点后地图未更新，已停止探索。');return
             if now-self.settled_at<3 or id(grid)==self.arrival_map:return
             self.phase='selecting'
@@ -122,7 +123,7 @@ class ExplorationSession:
                 if result.get('bootstrap_needed'):
                     self.stop('周围已知空地不足，已停车；请先手动缓慢行走补图，或在保存位置附近加载地图。',cancel=False)
                     return
-                self.stop(result['reason']+'；已停车，可保存地图。',cancel=False,phase='finished');return
+                self.stop(result['reason']+'；已停车，可保存地图。',cancel=False,phase='blocked' if result.get('unreachable_remaining') else 'finished');return
             target=self.candidates[0]['target']
             try:validate_goal(*target,grid)
             except ValueError:return

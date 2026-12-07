@@ -13,7 +13,8 @@ from geometry_msgs.msg import Twist
 from sensor_msgs.msg import LaserScan
 from rclpy.qos import qos_profile_sensor_data
 from verify_navigation import Verification
-from exploration_core import known_area,positive
+from exploration_core import known_area,positive,search_frontiers,visible_unknown_cells
+from navigation_core import world_to_cell
 from exploration_session import ExplorationSession
 
 
@@ -24,6 +25,7 @@ def main():
     parser.add_argument('--timeout',type=positive,default=900.)
     parser.add_argument('--interrupt',choices=['manual','cancel','session-loss'])
     parser.add_argument('--output',type=Path)
+    parser.add_argument('--compare',action='store_true',help='Compare policies on one frozen real map and costmap before motion')
     args=parser.parse_args()
     if args.goals<1:parser.error('--goals must be positive')
     output=args.output or Path.home()/'.local/share/robotdog/exploration-tests'/datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
@@ -38,7 +40,34 @@ def main():
     explorer=ExplorationSession(node.session,snapshot)
     report={'status':'FAIL','truth_role':'evaluation only; never used for target selection or control','interrupt':args.interrupt}
     try:
-        node.ready(120);grid,pose=snapshot();start=node.sample();initial=known_area(grid,pose[:2],args.radius)
+        node.ready(120);grid,pose=snapshot()
+        if args.compare:
+            deadline=time.monotonic()+20
+            while not node.session.costmap_fresh() and time.monotonic()<deadline:node.pump()
+            if not node.session.costmap_fresh():raise RuntimeError('Actual global costmap not ready for comparison')
+            grid,pose=snapshot();costmap=node.session.global_costmap
+            raw=np.asarray(grid.data,dtype=np.int16).reshape(grid.info.height,grid.info.width)
+            np.save(output/'frozen-map.npy',raw)
+            np.save(output/'frozen-costmap.npy',np.asarray(costmap.data,dtype=np.int16).reshape(costmap.info.height,costmap.info.width))
+            def grid_info(m):
+                p=m.info.origin.position;q=m.info.origin.orientation
+                return {'width':m.info.width,'height':m.info.height,'resolution':m.info.resolution,
+                        'origin':[p.x,p.y,p.z],'orientation':[q.x,q.y,q.z,q.w]}
+            comparison={'scope':'Same real map/costmap/pose; ranking heuristic only, no simulated motion',
+                        'map':grid_info(grid),'costmap':grid_info(costmap),'pose':pose,'radius':args.radius}
+            for policy in ('legacy','coverage'):
+                t=time.monotonic()
+                result=search_frontiers(grid,pose,pose[:2],args.radius,[pose[:2]],costmap=costmap,policy=policy)
+                result['analysis_wall_seconds']=time.monotonic()-t
+                for g in result['goals']:
+                    col,row=world_to_cell(*g['target'][:2],grid.info)
+                    g['same_input_visible_unknown']=visible_unknown_cells(raw,row,col,grid.info.resolution)
+                comparison[policy]=result
+            (output/'same-input.json').write_text(json.dumps(comparison,ensure_ascii=False,indent=2))
+            # Pump new messages after the bounded synchronous analysis, so no
+            # stale sensor sample is used for the real mission.
+            node.pump();grid,pose=snapshot()
+        start=node.sample();initial=known_area(grid,pose[:2],args.radius)
         np.save(output/'map-start.npy',np.asarray(grid.data).reshape(grid.info.height,grid.info.width))
         report.update(start=start,center=pose[:2],radius=args.radius,known_area_start_m2=initial)
         assert explorer.start(args.radius,(args.timeout+60)/60),explorer.text

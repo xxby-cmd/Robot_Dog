@@ -19,6 +19,7 @@ class GazeboViewport:
             'XAddToSaveSet': ([D,W], I), 'XRemoveFromSaveSet': ([D,W], I),
             'XCloseDisplay': ([D], I), 'XSetErrorHandler': ([C.c_void_p], C.c_void_p),
             'XQueryTree': ([D,W,C.POINTER(W),C.POINTER(W),C.POINTER(D),C.POINTER(U)], I),
+            'XGetGeometry': ([D,W,C.POINTER(W),C.POINTER(I),C.POINTER(I),C.POINTER(U),C.POINTER(U),C.POINTER(U),C.POINTER(U)], I),
         }
         for name,(args,result) in signatures.items():
             function=getattr(self.x,name)
@@ -124,11 +125,22 @@ class GazeboViewport:
         self.resize(width,height)
         return True
 
+    def geometry(self,window):
+        root=C.c_ulong();x=C.c_int();y=C.c_int()
+        width,height,border,depth=(C.c_uint() for _ in range(4))
+        self.call('XGetGeometry',window,C.byref(root),C.byref(x),C.byref(y),
+                  C.byref(width),C.byref(height),C.byref(border),C.byref(depth))
+        return x.value,y.value,width.value,height.value
+
     def resize(self,width,height):
         size=max(1,int(width)),max(1,int(height))
-        if self.window is not None and self.size!=size:
+        if self.window is None:return
+        # Qt may reapply its configured top-level size after reparenting. A
+        # cached requested size is not proof of the native child geometry.
+        actual=self.geometry(self.window)
+        if actual!=(0,0,*size):
             self.call('XMoveResizeWindow',self.window,0,0,*size)
-            self.size=size
+        self.size=size
 
     def detach(self):
         if self.window is None:

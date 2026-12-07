@@ -10,8 +10,18 @@ def request(service, kind, payload):
     if result.returncode or 'true' not in result.stdout:
         raise RuntimeError(f'{service}: {result.stdout} {result.stderr}')
 
+def stop_following():
+    # Harmonic's deprecated follow service accepts an empty target; then
+    # publish NONE to keep the public tracking state consistent.
+    request('/gui/follow','gz.msgs.StringMsg','data: ""')
+    result=subprocess.run(['gz','topic','-t','/gui/track','-m','gz.msgs.CameraTrack',
+                           '-p','track_mode: NONE'],capture_output=True,text=True,timeout=8)
+    if result.returncode:raise RuntimeError(result.stderr or result.stdout)
+
+def center_robot():
+    stop_following()
+    request('/gui/move_to','gz.msgs.StringMsg','data: "go2"')
+
 if __name__ == '__main__':
-    request('/gui/follow', 'gz.msgs.StringMsg', 'data: "go2"')
-    time.sleep(0.5)
-    request('/gui/follow/offset', 'gz.msgs.Vector3d', 'x: -0.9 y: -1.2 z: 0.65')
-    print('Camera follows Go2')
+    center_robot()
+    print('Camera centered once; continuous follow is disabled')

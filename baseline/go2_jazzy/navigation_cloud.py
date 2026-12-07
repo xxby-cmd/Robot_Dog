@@ -31,7 +31,13 @@ class CloudProjector:
             sensor_to_body=self.buffer.lookup_transform('base_footprint',data.header.frame_id,stamp)
             body_to_odom=self.buffer.lookup_transform('odom','base_footprint',stamp)
             points=point_cloud2.read_points_numpy(data,field_names=('x','y','z'),skip_nans=True).reshape(-1,3)
-            points=body_points(points[np.isfinite(points).all(axis=1)],sensor_to_body.transform)
+            points=points[np.isfinite(points).all(axis=1)]
+            if not len(points):
+                # All-invalid/no measured rays cannot renew collision-source
+                # health as a fresh empty/free cloud. Valid measured points
+                # filtered by height/self masking below may still yield empty.
+                self.pending=None;return
+            points=body_points(points,sensor_to_body.transform)
             keep=((points[:,2]>=.12)&(points[:,2]<=.65)&(np.linalg.norm(points[:,:2],axis=1)<=15)&
                   ((np.abs(points[:,0])>SELF_X)|(np.abs(points[:,1])>SELF_Y)))
             points=points[keep]

@@ -24,7 +24,7 @@ def depth_array(message):
     return np.frombuffer(bytes(message.data), dtype=dtype).reshape(message.height, message.step // 4)[:, :message.width]
 
 
-def depth_points(message, camera_info, stride=4):
+def depth_points(message, camera_info, stride=4, return_pixels=False):
     """Measured optical XYZ from the idealized, undistorted simulation camera."""
     values=depth_array(message)
     if (camera_info.width,camera_info.height)!=(message.width,message.height) or camera_info.header.frame_id!=message.header.frame_id:
@@ -41,7 +41,8 @@ def depth_points(message, camera_info, stride=4):
     rays=np.stack((u,v,np.ones_like(u)),axis=-1)@np.linalg.inv(k).T
     measured=np.isfinite(z)&(z>0)
     if not np.any(measured):raise ValueError('No valid sampled depth measurements')
-    return rays[measured]*z[measured,None]
+    points=rays[measured]*z[measured,None]
+    return (points,v[measured],u[measured]) if return_pixels else points
 
 
 def centre_depth(message, radius=4):

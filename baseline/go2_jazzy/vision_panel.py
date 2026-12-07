@@ -21,6 +21,22 @@ from std_msgs.msg import String
 from yolo_runtime import rgb_array
 
 
+def start_detector(confidence=.25,frequency=5,logs=None):
+    """Single launch contract shared by standalone and integrated camera."""
+    logs=Path(logs or Path.home()/'.ros/yolo.log')
+    logs.parent.mkdir(parents=True,exist_ok=True)
+    with logs.open('w') as log:
+        return subprocess.Popen(['bash',str(Path.home()/'bin/start-vision.sh'),
+            '--confidence',str(confidence),'--max-fps',str(frequency)],stdout=log,
+            stderr=subprocess.STDOUT,start_new_session=True)
+
+
+def stop_detector(process):
+    if process is not None and process.poll() is None:
+        try:os.killpg(process.pid,signal.SIGINT)
+        except ProcessLookupError:pass
+
+
 def main(parent=None, compact=False):
     parser = argparse.ArgumentParser(description='Go2 YOLOv10 camera viewer')
     parser.add_argument('--start',action='store_true',help='Start detection after opening the window')
@@ -41,7 +57,7 @@ def main(parent=None, compact=False):
     frequency = tk.StringVar(value='5')
     heading = tk.Frame(root)
     heading.pack(fill='x',padx=8,pady=(4,2))
-    tk.Label(heading,text='目标检测',font=('Noto Sans CJK SC',12 if compact else 17,'bold')).pack(side='left')
+    if not compact:tk.Label(heading,text='目标检测',font=('Noto Sans CJK SC',17,'bold')).pack(side='left')
     form = tk.Frame(root)
     def parameters():
         if form.winfo_manager():
@@ -54,16 +70,33 @@ def main(parent=None, compact=False):
     for label, variable in [('置信度', confidence), ('最高帧/秒', frequency)]:
         tk.Label(form, text=label).pack(side='left',padx=3)
         tk.Entry(form,textvariable=variable,width=6).pack(side='left',padx=3)
-    summary = tk.StringVar(value='等待检测画面')
+    summary = tk.StringVar(value='')
+    statistics=tk.StringVar(value='')
     # Reserve controls first so resizing cannot push the stop button off-screen.
     footer = tk.Frame(root)
     footer.pack(side='bottom',fill='x',padx=6,pady=3)
-    tk.Label(footer,textvariable=status,justify='left',wraplength=390,fg='#35516a').pack(fill='x',pady=2)
+    status_label=tk.Label(footer,textvariable=status,justify='left',wraplength=390,fg='#35516a')
     actions = tk.Frame(footer)
     actions.pack(fill='x')
     demos = tk.Frame(footer)
-    demos.pack(fill='x',pady=2)
-    tk.Label(footer,textvariable=summary,justify='left',wraplength=390,anchor='w').pack(fill='x',pady=2)
+    summary_label=tk.Label(footer,textvariable=summary,justify='left',wraplength=390,anchor='w')
+    stats_label=tk.Label(footer,textvariable=statistics,justify='left',wraplength=390,anchor='w')
+    show_details=not compact
+    def refresh_status(*_):
+        warning=any(word in status.get() for word in ('未能','未完成','错误','尚未','请输入','等待相机','正在准备','正在停止'))
+        if show_details or warning:status_label.pack(fill='x',pady=2)
+        else:status_label.pack_forget()
+        if summary.get():summary_label.pack(fill='x',pady=2)
+        else:summary_label.pack_forget()
+    def set_details(enabled):
+        nonlocal show_details
+        show_details=bool(enabled)
+        if show_details:demos.pack(fill='x',pady=2);stats_label.pack(fill='x',pady=2)
+        else:demos.pack_forget();stats_label.pack_forget()
+        refresh_status()
+    status.trace_add('write',refresh_status)
+    summary.trace_add('write',refresh_status)
+    set_details(show_details)
     canvas = tk.Canvas(root,bg='#182332',highlightthickness=0,height=180 if compact else 360)
     canvas.pack(fill='both',expand=True,padx=6,pady=3)
     canvas.create_text(150,90,text='等待相机检测画面',fill='white',tags='picture')
@@ -108,8 +141,8 @@ def main(parent=None, compact=False):
                 names = [b['label']+' '+format(b['score'], '.2f')+
                          ('（备选：'+', '.join(h['label']+' '+format(h['score'],'.2f') for h in b.get('hypotheses',[])[1:])+'）'
                           if len(b.get('hypotheses',[]))>1 else '') for b in boxes]
-                summary.set((' · '.join(names) if names else '当前帧未检出达到置信度的目标')+
-                            f'\n已处理 {data["processed"]} 帧 · 推理 {result.get("inference_ms",0):.0f} 毫秒')
+                summary.set(' · '.join(names) if names else '当前帧未检出目标')
+                statistics.set(f'已处理 {data["processed"]} 帧 · 推理 {result.get("inference_ms",0):.0f} 毫秒')
                 if process is not None and not stopping and not scene_busy:
                     status.set('正在检测。修改参数后，停止并重新开始即可应用。')
         except (ValueError, KeyError, TypeError):
@@ -129,10 +162,7 @@ def main(parent=None, compact=False):
         except ValueError:
             status.set('请输入0～1的置信度概率，以及正数处理频率。')
             return
-        with logs.open('w') as log:
-            process = subprocess.Popen(['bash', str(Path.home()/'bin/start-vision.sh'),
-                '--confidence', str(score), '--max-fps', str(rate)], stdout=log,
-                stderr=subprocess.STDOUT, start_new_session=True)
+        process=start_detector(score,rate,logs)
         status.set('正在准备并启动检测；首次使用会自动下载校验模型与独立推理环境。')
         begin.configure(state='disabled')
 
@@ -140,7 +170,7 @@ def main(parent=None, compact=False):
         nonlocal stopping
         if process is not None and process.poll() is None and not stopping:
             stopping = True
-            os.killpg(process.pid, signal.SIGINT)
+            stop_detector(process)
             status.set('正在停止检测，行走和建图保持独立。')
 
     def close():
@@ -197,7 +227,7 @@ def main(parent=None, compact=False):
         for _ in range(20):
             panel.spin(1)
         size = (max(1,canvas.winfo_width()),max(1,canvas.winfo_height()))
-        if last_picture is not None or (rendered_picture is not None and size != rendered_size):
+        if canvas.winfo_ismapped() and (last_picture is not None or (rendered_picture is not None and size != rendered_size)):
             if last_picture is not None:
                 rendered_picture = last_picture
             pixels = rgb_array(rendered_picture)
@@ -210,9 +240,14 @@ def main(parent=None, compact=False):
             last_picture = None
             rendered_size = size
         if last_image and time.monotonic()-last_image > 2:
+            if rendered_picture is not None or last_picture is not None:
+                rendered_size=None
             rendered_picture = None
+            last_picture = None
+        if canvas.winfo_ismapped() and rendered_picture is None and last_picture is None and rendered_size!=size:
             canvas.delete('picture')
-            canvas.create_text(size[0]/2,size[1]/2,text='等待新的检测画面',fill='white',tags='picture')
+            canvas.create_text(size[0]/2,size[1]/2,text='等待检测画面',fill='white',tags='picture')
+            rendered_size=size
         if process is not None and process.poll() is not None:
             code = process.returncode
             process = None
@@ -234,6 +269,7 @@ def main(parent=None, compact=False):
     panel.after(70, tick)
     if options.start:
         panel.after(300,start)
+    panel.actions={'details':set_details}
     return panel.run(close)
 
 

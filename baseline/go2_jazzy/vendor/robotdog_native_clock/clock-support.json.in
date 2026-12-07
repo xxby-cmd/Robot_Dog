@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "supported": @clock_supported@,
+  "reason": "@clock_reason@",
+  "controller_manager_debian_version": "@clock_debian_version@",
+  "source_version": "4.48.1",
+  "source_commit": "b7f1a5d420443c7a079f4c81e80d5e39759acf4c"
+}

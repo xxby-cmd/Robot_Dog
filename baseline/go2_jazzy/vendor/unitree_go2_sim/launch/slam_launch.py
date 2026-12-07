@@ -2,7 +2,9 @@
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription, SetEnvironmentVariable
+from launch.actions import IncludeLaunchDescription, SetEnvironmentVariable, DeclareLaunchArgument, ExecuteProcess
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 
@@ -11,6 +13,10 @@ def generate_launch_description():
     sim = get_package_share_directory('unitree_go2_sim')
     toolbox = get_package_share_directory('slam_toolbox')
     return LaunchDescription([
+        DeclareLaunchArgument('map_3d', default_value='true' if os.environ.get('ROBOTDOG_SCENE')=='classroom' else 'false'),
+        DeclareLaunchArgument('map_3d_mode',default_value='focus'),
+        ExecuteProcess(cmd=['python3',os.path.expanduser('~/bin/map_3d.py'),'--mode',LaunchConfiguration('map_3d_mode')],
+                       condition=IfCondition(LaunchConfiguration('map_3d')),output='screen'),
         SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE',os.environ.get('FASTRTPS_DEFAULT_PROFILES_FILE',os.path.join(sim,'config/ros_services.xml'))),
         Node(package='unitree_application', executable='planar_odom.py',
              parameters=[{'use_sim_time': True}], output='screen'),

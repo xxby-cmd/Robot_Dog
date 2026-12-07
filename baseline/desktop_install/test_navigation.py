@@ -12,7 +12,7 @@ from unittest.mock import Mock,patch
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import vm as desktop_vm
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'go2_jazzy'))
-from navigation_core import CommandAuthority,ZERO,validate_goal,pixel_goal,world_pixel,remaining_path_known
+from navigation_core import CommandAuthority,ZERO,validate_goal,pixel_goal,world_pixel,remaining_path_known,fresh_timestamp
 
 
 def grid(yaw=0.):
@@ -150,7 +150,7 @@ class AsyncCancellation(unittest.TestCase):
         source=Path(__file__).resolve().parents[1]/'go2_jazzy/navigation_session.py'
         tree=ast.parse(source.read_text(encoding='utf-8'))
         cls=next(n for n in tree.body if isinstance(n,ast.ClassDef))
-        space={'time':time,'validate_goal':validate_goal,'remaining_path_known':remaining_path_known};exec(compile(ast.Module(body=[cls],type_ignores=[]),str(source),'exec'),space)
+        space={'time':time,'validate_goal':validate_goal,'remaining_path_known':remaining_path_known,'fresh_timestamp':fresh_timestamp};exec(compile(ast.Module(body=[cls],type_ignores=[]),str(source),'exec'),space)
         self.kind=space['NavigationSession']
     def test_costmap_age_uses_physical_simulation_time_across_hosts(self):
         session=self.kind.__new__(self.kind)
@@ -362,6 +362,19 @@ class MeasuredCollisionCloud(unittest.TestCase):
     def test_malformed_measurement_does_not_publish_or_retry_forever(self):
         self.ready=True;data=self.measurement();data.points=[1.,2.];self.projector.receive(data)
         self.assertIsNone(self.projector.pending);self.body.publish.assert_not_called()
+
+    def test_all_invalid_or_missing_rays_do_not_renew_collision_health(self):
+        self.ready=True
+        for points in ([],[[float('nan')]*3],[[float('inf'),0.,.2]]):
+            data=self.measurement();data.points=points;self.projector.receive(data)
+            self.assertIsNone(self.projector.pending)
+        self.body.publish.assert_not_called();self.collision.publish.assert_not_called()
+
+    def test_valid_rays_outside_obstacle_height_can_publish_measured_empty_cloud(self):
+        self.ready=True;data=self.measurement();data.points=[[1.,0.,.05],[1.,0.,1.]]
+        self.projector.receive(data)
+        self.assertEqual(self.body.publish.call_count,1)
+        self.assertEqual(self.collision.publish.call_args.args[0].points.shape,(0,3))
 
 
 if __name__=='__main__':unittest.main()

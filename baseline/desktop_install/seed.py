@@ -5,12 +5,12 @@ import sys
 import tarfile
 from common import REPO, SOURCE
 
-TOOLS = ['exploration_core.py', 'exploration_session.py', 'verify_exploration.py', 'process_lifecycle.py', 'navigation_core.py', 'command_router.py', 'navigation_cloud.py', 'navigation_session.py', 'start-navigation.sh', 'verify_navigation.py', 'demo_workspace.py', 'panel_surface.py', 'gazebo_viewport.py', 'start-simulation.sh', 'start-sensors.sh', 'start-slam.sh', 'slam_panel.py', 'slam_session.py', 'verify_slam.py', 'start-vision.sh', 'install-vision.sh', 'vision_panel.py', 'yolo_node.py', 'yolo_runtime.py', 'vision_assets.py', 'vision_model.json', 'vision-requirements.txt', 'start-panel.sh', 'robot-dog-panel.py', 'teleop_settings.py', 'sensor_viewer.py', 'sensor_measurements.py', 'verify_sensors.py', 'start_physics.py',
+TOOLS = ['map_3d.py', 'map_3d_core.py', 'map_3d_view.py', 'control_clock.py', 'exploration_core.py', 'exploration_session.py', 'verify_exploration.py', 'process_lifecycle.py', 'navigation_core.py', 'command_router.py', 'navigation_cloud.py', 'navigation_session.py', 'start-navigation.sh', 'verify_navigation.py', 'demo_workspace.py', 'panel_surface.py', 'gazebo_viewport.py', 'start-simulation.sh', 'start-sensors.sh', 'start-slam.sh', 'slam_panel.py', 'slam_session.py', 'verify_slam.py', 'start-vision.sh', 'install-vision.sh', 'vision_panel.py', 'yolo_node.py', 'yolo_runtime.py', 'vision_assets.py', 'vision_model.json', 'vision-requirements.txt', 'start-panel.sh', 'robot-dog-panel.py', 'teleop_settings.py', 'sensor_viewer.py', 'sensor_measurements.py', 'verify_sensors.py', 'start_physics.py',
          'verify_walking.py', 'verify_vision.py', 'vision_scene.py', 'measure_performance.py', 'focus_robot.py', 'capture_guest.py', 'walking.gui.config']
 
 def package_source(destination):
     vendor = SOURCE/'vendor'
-    required = ('champ', 'champ_msgs', 'champ_base', 'unitree_application', 'unitree_go2_description', 'unitree_go2_sim', 'robotdog_navigation_interfaces')
+    required = ('champ', 'champ_msgs', 'champ_base', 'unitree_application', 'unitree_go2_description', 'unitree_go2_sim', 'robotdog_navigation_interfaces', 'robotdog_native_clock')
     for name in required:
         if not (vendor/name/'package.xml').is_file():
             raise RuntimeError(f'仓库源码缺失：{name}，请确认完整克隆交接分支。')

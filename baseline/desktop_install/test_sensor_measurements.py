@@ -41,6 +41,13 @@ class MeasurementsTests(unittest.TestCase):
         info.k[1]=20.
         np.testing.assert_allclose(depth_points(image,info,stride=1)[0],[-.08,-.1,2.5],atol=1e-8)
 
+    def test_projected_pixels_stay_aligned_with_depth(self):
+        image=self.image();info=self.calibration(image)
+        values=np.full((9,12),np.nan,dtype='<f4');values[2,4]=2.;values[4,2]=3.;image.data=values.tobytes()
+        xyz,rows,cols=depth_points(image,info,stride=2,return_pixels=True)
+        self.assertEqual(list(zip(rows,cols)),[(2,4),(4,2)])
+        np.testing.assert_array_equal(xyz[:,2],[2.,3.])
+
     def test_missing_depth_is_not_published_as_empty_free_space(self):
         image=self.image();info=self.calibration(image)
         image.data=np.full((9,12),np.nan,dtype='<f4').tobytes()

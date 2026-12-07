@@ -267,7 +267,7 @@ def main(parent=None, compact=False):
             try:
                 subprocess.run(['python3', '/home/robot/bin/focus_robot.py'],
                                check=True, timeout=20, capture_output=True)
-                panel.after(0, lambda: status.set('观察视角已跟随机器狗。'))
+                panel.after(0, lambda: status.set('观察视角已居中，可自由调整。'))
             except (subprocess.SubprocessError, OSError):
                 panel.after(0, lambda: status.set('视角暂未就绪，请等待仿真加载后重试。'))
         threading.Thread(target=work, daemon=True).start()
@@ -279,15 +279,14 @@ def main(parent=None, compact=False):
         close()
 
     if compact:
-        tk.Label(root,textvariable=sensor_status,bg='#f5f7fa',fg='#334155').grid(row=0,column=0,columnspan=3,sticky='w',padx=10,pady=3)
         actions = tk.Frame(root,bg='#f5f7fa')
-        actions.grid(row=1,column=0,sticky='w',padx=8)
-        for label,command in [('启动仿真',start),('停止仿真',stop),('速度调参',tune_speeds)]:
-            tk.Button(actions,text=label,command=command,padx=7,pady=3).pack(side='left',padx=2)
+        actions.grid(row=0,column=0,sticky='w',padx=5,pady=5)
+        for label,command in [('启动',start),('停止仿真',stop),('调参',tune_speeds)]:
+            tk.Button(actions,text=label,command=command,padx=5,pady=5).pack(side='left',padx=2)
         pad=tk.Frame(root,bg='#f5f7fa')
-        pad.grid(row=1,column=1,sticky='e',padx=8)
+        pad.grid(row=0,column=1,sticky='e',padx=5,pady=5)
         for label,action in [('←','left'),('↑','forward'),('停止',None),('↓','reverse'),('→','right')]:
-            button=tk.Button(pad,text=label,width=4,pady=3,bg='#ffd9d9' if action is None else '#ffffff')
+            button=tk.Button(pad,text=label,width=4 if action is None else 3,pady=5,bg='#ffd9d9' if action is None else '#ffffff')
             button.pack(side='left',padx=2)
             if action:
                 movement_buttons.append(button)
@@ -295,9 +294,26 @@ def main(parent=None, compact=False):
                 button.bind('<ButtonRelease-1>',halt)
             else:
                 button.configure(command=halt)
-        tk.Label(root,textvariable=speed_status,bg='#f5f7fa',fg='#526071',justify='left').grid(row=2,column=0,sticky='w',padx=10)
-        tk.Label(root,text='按住移动，松开即停 · 空格停止',bg='#f5f7fa',fg='#526071').grid(row=2,column=1,sticky='e',padx=10)
-        tk.Label(root,textvariable=status,bg='#f5f7fa',fg='#334155',wraplength=650,anchor='w',justify='left').grid(row=3,column=0,columnspan=2,sticky='ew',padx=10,pady=3)
+        sensor_label=tk.Label(root,textvariable=sensor_status,bg='#f5f7fa',fg='#334155')
+        speed_label=tk.Label(root,textvariable=speed_status,bg='#f5f7fa',fg='#526071',justify='left')
+        status_label=tk.Label(root,textvariable=status,bg='#f5f7fa',fg='#334155',wraplength=510,anchor='w',justify='left')
+        show_details=False
+        def refresh_status(*_):
+            warning=any(word in status.get() for word in ('尚未','未检测','未通过','无法','倾斜','超时','失败','错误','等待关节','正在停止'))
+            if show_details or warning:
+                status_label.grid(row=3,column=0,columnspan=2,sticky='ew',padx=8,pady=2)
+            else:status_label.grid_remove()
+        def set_details(enabled):
+            nonlocal show_details
+            show_details=bool(enabled)
+            if show_details:
+                sensor_label.grid(row=1,column=0,columnspan=2,sticky='w',padx=8)
+                speed_label.grid(row=2,column=0,columnspan=2,sticky='w',padx=8)
+            else:
+                sensor_label.grid_remove();speed_label.grid_remove()
+            refresh_status()
+        status.trace_add('write',refresh_status)
+        set_details(False)
         root.columnconfigure(1,weight=1)
     else:
         tk.Label(root, text='Go2 行走控制', font=('Noto Sans CJK SC', 17, 'bold'), bg='#f5f7fa').pack(pady=(10, 3))
@@ -330,7 +346,7 @@ def main(parent=None, compact=False):
         tk.Label(root, text='按住按钮或方向键移动；松开即停止\n空格停止，移开控制窗口也会停止', bg='#f5f7fa').pack(pady=2)
         tk.Label(root, textvariable=sensor_status, bg='#f5f7fa', fg='#526071').pack(pady=3)
 
-        tk.Button(root, text='居中并跟随机器狗', command=focus_robot, width=26).pack(pady=2)
+        tk.Button(root, text='居中机器狗', command=focus_robot, width=26).pack(pady=2)
         tk.Button(root, text='停止仿真', command=stop, width=26).pack(pady=2)
         tk.Button(root, text='演示总览', command=open_overview, width=26).pack(pady=2)
 
@@ -406,9 +422,10 @@ def main(parent=None, compact=False):
 
     panel.after(50, tick)
     panel.after(4000, start)
-    panel.actions = {'follow': focus_robot, 'halt': halt, 'start': start,
+    panel.actions = {'center': focus_robot, 'halt': halt, 'start': start,
                      'move_action': move_action, 'tune_speeds': tune_speeds,
                      'motion_ready': lambda: motion_blocked() is None}
+    if compact:panel.actions['details']=set_details
     return panel.run(close)
 
 

@@ -1,6 +1,7 @@
 """Frontier geometry and mission takeover/late-worker regressions."""
 from concurrent.futures import Future
 import math
+import json
 from pathlib import Path
 import sys
 import time
@@ -11,7 +12,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import vm as desktop_vm  # Preserve the host module before the legacy guest tools path.
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'go2_jazzy'))
 import numpy as np
-from exploration_core import search_frontiers,cell_world,clear_goal,known_area,positive,map_signature,known_navigation_cost
+from exploration_core import search_frontiers,cell_world,clear_goal,known_area,positive,map_signature,known_navigation_cost,visible_unknown_cells
 from exploration_session import ExplorationSession
 from navigation_core import CommandAuthority,bound_navigation,ZERO
 
@@ -23,6 +24,30 @@ def grid(angle=0.):
 
 
 class Geometry(unittest.TestCase):
+    def test_local_search_matches_pre_optimization_full_grid_results(self):
+        reference=json.loads((Path(__file__).with_name('fixtures')/'frontier_pre_optimization.json').read_text())
+        for angle in (0.,.6,-1.9):
+            g=grid(angle);pose=(*cell_world(40,40,g.info),angle)
+            radius=reference['radius'];expected=reference['results'][str(angle)]
+            padding=100;size=g.info.width+2*padding
+            data=np.full((size,size),-1,dtype=np.int16)
+            data[padding:padding+80,padding:padding+80]=np.asarray(g.data).reshape(80,80)
+            shift=padding*g.info.resolution;c,s=math.cos(angle),math.sin(angle)
+            info=NS(width=size,height=size,resolution=g.info.resolution,origin=NS(
+                position=NS(x=g.info.origin.position.x-c*shift+s*shift,
+                            y=g.info.origin.position.y-s*shift-c*shift),
+                orientation=g.info.origin.orientation))
+            large=NS(info=info,data=data.ravel().tolist())
+            actual=search_frontiers(large,pose,pose[:2],radius,costmap=large,policy='legacy')
+            self.assertEqual(actual['frontiers'],expected['frontiers'])
+            self.assertEqual(len(actual['goals']),len(expected['goals']))
+            # Symmetric candidates may exchange rank at floating-point ties.
+            key=lambda goal:tuple(round(v,6) for v in goal['target'][:2])
+            for a,b in zip(sorted(actual['goals'],key=key),sorted(expected['goals'],key=key)):
+                np.testing.assert_allclose(a['target'],b['target'],atol=1e-9)
+                np.testing.assert_allclose(a['frontier'],b['frontier'],atol=1e-9)
+                self.assertAlmostEqual(a['score'],b['score'])
+
     def test_known_free_approach_not_unknown(self):
         g=grid();r=search_frontiers(g,(0.,0.,0.),(0.,0.),4.,costmap=g)
         self.assertTrue(r['goals'])
@@ -74,6 +99,48 @@ class Geometry(unittest.TestCase):
         for item in second['goals']:
             self.assertTrue(all(math.dist(item['target'][:2],e)>=.8 for e in excluded))
 
+    def test_visibility_stops_at_wall_until_a_gap_is_seen(self):
+        a=np.zeros((120,120),dtype=np.int16)
+        a[:,60:]=-1;a[:,59]=100
+        self.assertEqual(visible_unknown_cells(a,60,45,.05),0)
+        a[52:68,59]=0
+        self.assertGreater(visible_unknown_cells(a,60,45,.05),0)
+
+    def test_small_unknown_pocket_has_safe_fallback(self):
+        g=grid();g.info.resolution=.05;g.info.origin.position.x=-2.;g.info.origin.position.y=-2.
+        a=np.zeros((80,80),dtype=np.int16);a[40,55:57]=-1;g.data=a.ravel().tolist()
+        c=grid();c.info=g.info;c.data=[0]*6400
+        legacy=search_frontiers(g,(0,0,0),(0,0),2.5,costmap=c,policy='legacy')
+        improved=search_frontiers(g,(0,0,0),(0,0),2.5,costmap=c)
+        self.assertFalse(legacy['goals'])
+        self.assertTrue(improved['small_frontier_fallback'])
+        for goal in improved['goals']:
+            self.assertGreaterEqual(goal['visible_unknown_cells'],2)
+            validate=__import__('navigation_core').validate_goal
+            validate(*goal['target'],g)
+
+    def test_same_boundary_alternate_direction_survives_excluded_clipped_goal(self):
+        a=np.full((100,100),-1,dtype=np.int16);a[10:90,10:90]=0
+        info=NS(width=100,height=100,resolution=.1,origin=NS(
+            position=NS(x=-5.,y=-5.),orientation=NS(x=0.,y=0.,z=0.,w=1.)))
+        g=NS(info=info,data=a.ravel().tolist());c=NS(info=info,data=[0]*10000)
+        pose=(0.,0.,0.)
+        initial=search_frontiers(g,pose,pose[:2],6.,max_step=1.4,costmap=c,policy='legacy')
+        excluded=[initial['goals'][0]['target'][:2]]
+        old=search_frontiers(g,pose,pose[:2],6.,excluded,max_step=1.4,costmap=c,policy='legacy')
+        new=search_frontiers(g,pose,pose[:2],6.,excluded,max_step=1.4,costmap=c)
+        self.assertFalse(old['goals']);self.assertTrue(new['goals'])
+        for goal in new['goals']:
+            self.assertGreaterEqual(math.dist(goal['target'][:2],excluded[0]),.8)
+            self.assertLessEqual(goal['route_m'],1.4)
+            self.assertTrue(known_navigation_cost(c,*goal['target'][:2]))
+
+    def test_unreachable_frontier_does_not_claim_complete(self):
+        g=grid();a=np.full((80,80),-1);a[30:50,30:50]=0;g.data=a.ravel().tolist()
+        c=grid();cost=np.full((80,80),100);cost[39:42,39:42]=0;c.data=cost.ravel().tolist()
+        r=search_frontiers(g,(0,0,0),(0,0),4.,costmap=c)
+        self.assertFalse(r['goals']);self.assertTrue(r['unreachable_remaining'])
+
     def test_invalid_bounds(self):
         for value in [0,-1,float('nan'),float('inf')]:
             with self.assertRaises(ValueError):positive(value)
@@ -106,7 +173,7 @@ class Geometry(unittest.TestCase):
 
 class FakeNavigation:
     def __init__(self):
-        self.router={'manual_revision':4,'motion_healthy':True,'navigation_healthy':True}
+        self.router={'manual_revision':4,'motion_healthy':True,'navigation_healthy':True,'clock_seconds':10.}
         self.router_received=time.monotonic();self.phase='ready';self.result_pending=False
         self.generation=None;self.pending_goals=set();self.pending_arms=set();self.pending_results=set();self.barrier=set()
         self.global_costmap=grid();self.costmap_received=time.monotonic()
@@ -174,6 +241,22 @@ class Mission(unittest.TestCase):
     def test_only_planning_failure_selects_another_boundary(self):
         self.e.phase='navigating';self.e.target=(1.,0.,0.);self.nav.phase='error';self.nav.failure_kind='planning'
         self.e.poll();self.assertTrue(self.e.active);self.assertIn((1.,0.),self.e.excluded)
+
+    def test_success_resets_consecutive_planning_failure_count(self):
+        self.e.failed=4;self.e.phase='navigating';self.e.target=(1.,0.,0.);self.nav.phase='arrived'
+        self.e.poll();self.assertEqual(self.e.failed,0);self.assertEqual(self.e.completed,1)
+        self.e.phase='navigating';self.nav.phase='error';self.nav.failure_kind='planning'
+        self.e.poll();self.assertTrue(self.e.active);self.assertEqual(self.e.failed,1)
+
+    def test_arrival_map_wait_tracks_simulation_not_wall_time(self):
+        self.e.phase='navigating';self.e.target=(1.,0.,0.);self.nav.phase='arrived';self.e.poll()
+        self.e.settled_at-=20;self.nav.router['clock_seconds']+=1.
+        self.e.poll();self.assertTrue(self.e.active);self.assertEqual(self.e.phase,'settling')
+        self.nav.router['clock_seconds']+=2.1;self.e.poll();self.assertFalse(self.e.active)
+        self.assertIn('地图未更新',self.e.text)
+
+    def test_overflowing_duration_is_rejected_before_start(self):
+        self.e.stop();self.assertFalse(self.e.start(minutes=1e308));self.assertFalse(self.e.active)
 
     def test_live_pose_boundary_stops(self):
         self.e.snapshot=lambda:(self.g,(5.5,0.,0.));self.e.poll()

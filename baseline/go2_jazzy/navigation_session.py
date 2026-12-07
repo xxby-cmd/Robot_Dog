@@ -18,7 +18,7 @@ from rclpy.action import ActionClient
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from std_msgs.msg import String
 from robotdog_navigation_interfaces.srv import NavigationControl
-from navigation_core import validate_goal, remaining_path_known
+from navigation_core import validate_goal, remaining_path_known, fresh_timestamp
 
 
 class NavigationSession:
@@ -67,11 +67,11 @@ class NavigationSession:
     def costmap_fresh(self):
         if self.global_costmap is None:return False
         stamp=self.global_costmap.header.stamp
-        age=self.node.get_clock().now().nanoseconds/1e9-stamp.sec-stamp.nanosec/1e9
         # Nav2 publishes this map in simulation time. Host speed must not turn
         # one healthy simulation second into an expired map. The router keeps
         # its independent wall-clock/lease/source watchdogs unchanged.
-        return -.2<=age<=1.5
+        return fresh_timestamp(stamp.sec+stamp.nanosec/1e9,
+                               self.node.get_clock().now().nanoseconds/1e9,1.5)
 
     def map_updated(self,data):
         self.grid=data

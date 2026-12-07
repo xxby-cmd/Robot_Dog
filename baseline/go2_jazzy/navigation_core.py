@@ -6,6 +6,15 @@ SELF_X = .50
 SELF_Y = .32
 
 
+def fresh_timestamp(stamp, now, maximum_age):
+    """Compare timestamps in one clock domain; allow only small future skew."""
+    if stamp is None or now is None:
+        return False
+    if not all(math.isfinite(v) for v in (stamp, now, maximum_age)) or maximum_age <= 0:
+        return False
+    return -.2 <= now-stamp <= maximum_age
+
+
 def finite_velocity(values):
     return len(values)==6 and all(math.isfinite(v) for v in values)
 

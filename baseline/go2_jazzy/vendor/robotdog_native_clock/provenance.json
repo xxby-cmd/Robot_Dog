@@ -1,0 +1,18 @@
+{
+  "component": "controller_manager",
+  "upstream_version": "4.48.1",
+  "commit": "b7f1a5d420443c7a079f4c81e80d5e39759acf4c",
+  "archive_sha256": "297e5d9632bb698bbe45b6afa09b05cbe240cad941bc8c9141a3683f97acfc03",
+  "source_url": "https://codeload.github.com/ros-controls/ros2_control/tar.gz/b7f1a5d420443c7a079f4c81e80d5e39759acf4c",
+  "basis": "https://github.com/ros-controls/ros2_control/pull/3684",
+  "original_cpp_sha256": "a0ec4983178ce3b53958f2e92bb5953fff2dc6febb644075f559f21ae9d6b2f6",
+  "patched_cpp_sha256": "360c4e9a3a92710d048d24c03b5ef5c6f8e238d9756166bcb55b662d1c6557fa",
+  "public_headers": {
+    "controller_manager.hpp": "980f6f1878c3319561c0d0bed442d07a97257610ba5a80cab9a9d7088b0df017",
+    "controller_spec.hpp": "79135ea5032af895e9d696cb839d7bb6de1d41c38ee4686d550dac3b712a40ad",
+    "sleeping_policies.hpp": "3681205ce76662f1e262dd05cf009976f043026b471b4eb3e71934d9e64efb10"
+  },
+  "license": "Apache-2.0; applies to this upstream-derived component, not a blanket license for the whole repository",
+  "scope": "sim time argument for controller time/period; retains zero-time and non-simulation fallback",
+  "validated_source_equivalence": "exact match after CRLF-to-LF normalization"
+}

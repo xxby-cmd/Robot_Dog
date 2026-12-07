@@ -18,7 +18,6 @@ from rosgraph_msgs.msg import Clock
 from sensor_measurements import centre_depth
 from gazebo_viewport import GazeboViewport
 import slam_panel
-import vision_panel
 
 
 def main():
@@ -45,7 +44,7 @@ def main():
         probe.close()
     rclpy.init()
     root=tk.Tk()
-    root.title('Go2 · 演示总览')
+    root.title('Go2')
     width,height=min(1440,root.winfo_screenwidth()-24),min(900,root.winfo_screenheight()-72)
     root.geometry(f'{width}x{height}+8+28')
     root.minsize(1000,650)
@@ -53,34 +52,41 @@ def main():
     root.option_add('*Font',('Noto Sans CJK SC',10))
     toolbar=tk.Frame(root,bg='#11283f')
     toolbar.pack(fill='x')
-    tk.Label(toolbar,text='Go2  仿真演示',font=('Noto Sans CJK SC',14,'bold'),bg='#11283f',fg='white').pack(side='left',padx=12,pady=7)
     view_status=tk.StringVar(value='正在等待三维场景……')
-    tk.Label(toolbar,textvariable=view_status,bg='#11283f',fg='#d8e8f5').pack(side='left',padx=10)
-    tk.Button(toolbar,text='全屏 / 退出全屏',command=lambda:root.attributes('-fullscreen',not bool(root.attributes('-fullscreen')))).pack(side='right',padx=8)
+    view_label=tk.Label(toolbar,textvariable=view_status,bg='#11283f',fg='#d8e8f5')
+    tk.Button(toolbar,text='全屏',command=lambda:root.attributes('-fullscreen',not bool(root.attributes('-fullscreen')))).pack(side='right',padx=8)
     root.bind('<F11>',lambda _:root.attributes('-fullscreen',not bool(root.attributes('-fullscreen'))))
     root.bind('<Escape>',lambda _:root.attributes('-fullscreen',False))
     status=tk.StringVar(value='等机器狗站稳后操作；建图和检测分别点击开始。')
     footer=tk.Label(root,textvariable=status,anchor='w',bg='#e8edf3',fg='#33465b',padx=10,pady=5)
-    footer.pack(side='bottom',fill='x')
     panes=tk.PanedWindow(root,orient='horizontal',sashwidth=7,bg='#e8edf3',bd=0,opaqueresize=True)
     panes.pack(fill='both',expand=True,padx=6,pady=5)
-    left,right=tk.Frame(panes),tk.PanedWindow(panes,orient='vertical',sashwidth=6,bg='#e8edf3',bd=0,opaqueresize=True)
-    panes.add(left,minsize=590,stretch='always',width=int(width*.66))
-    panes.add(right,minsize=360,stretch='always',width=int(width*.34))
+    left,right=tk.Frame(panes),tk.Frame(panes,bg='#e8edf3')
+    panes.add(left,minsize=510,stretch='always',width=int(width*.53))
+    panes.add(right,minsize=430,stretch='always',width=int(width*.47))
     native=tk.Frame(left,bg='#192839',container=False)
     native.pack(fill='both',expand=True)
     waiting=tk.Label(native,text='正在加载真实三维仿真画面',bg='#192839',fg='white')
     waiting.place(relx=.5,rely=.5,anchor='center')
     controls=tk.Frame(left,bg='#f5f7fa')
     controls.pack(side='bottom',fill='x')
-    map_host,vision_host=tk.Frame(right),tk.Frame(right)
-    right.add(map_host,minsize=340,stretch='always',height=int(height*.55))
-    right.add(vision_host,minsize=210,stretch='always',height=int(height*.37))
+    switcher=tk.Frame(right,bg='#e8edf3')
+    switcher.pack(fill='x',pady=(0,5))
+    pages=tk.Frame(right)
+    pages.pack(fill='both',expand=True)
+    pages.rowconfigure(0,weight=1);pages.columnconfigure(0,weight=1)
+    map_host=tk.Frame(pages)
+    map_host.grid(row=0,column=0,sticky='nsew')
+    active_page=tk.StringVar(value='mapping')
     spec=importlib.util.spec_from_file_location('robotdog_walking_panel',Path(__file__).with_name('robot-dog-panel.py'))
     walking=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(walking)
-    views=[walking.main(controls,compact=True),slam_panel.main(map_host,compact=True),vision_panel.main(vision_host,compact=True)]
-    tk.Button(toolbar,text='跟随机器狗',command=views[0].actions['follow']).pack(side='right',padx=4)
+    views=[walking.main(controls,compact=True),slam_panel.main(map_host,compact=True)]
+    def switch_page():
+        views[1].actions['mode'](active_page.get())
+    for label,mode in [('建图','mapping'),('自主导航','navigation'),('自主探索','exploration')]:
+        tk.Radiobutton(switcher,text=label,variable=active_page,value=mode,indicatoron=False,command=switch_page,pady=7,selectcolor='#dbeafe').pack(side='left',fill='x',expand=True,padx=2)
+    tk.Button(toolbar,text='居中',command=views[0].actions['center']).pack(side='left',padx=4)
     children=[]
     def sensors():
         children[:]=[child for child in children if child.poll() is None]
@@ -88,7 +94,20 @@ def main():
             status.set('详细传感器窗口已经打开，可从桌面任务栏切换。')
             return
         children.append(subprocess.Popen(['python3',str(Path.home()/'bin/sensor_viewer.py')]))
-    tk.Button(toolbar,text='详细传感器',command=sensors).pack(side='right',padx=4)
+    sensor_button=tk.Button(toolbar,text='传感器',command=sensors)
+    details=tk.BooleanVar(value=False)
+    def toggle_details():
+        show=details.get()
+        for view in views:
+            if view and hasattr(view,'actions') and 'details' in view.actions:
+                view.actions['details'](show)
+        if show:
+            footer.pack(side='bottom',fill='x',before=panes)
+            sensor_button.pack(side='left',padx=4)
+            view_label.pack(side='left',padx=5)
+        else:
+            footer.pack_forget();sensor_button.pack_forget();view_label.pack_forget()
+    tk.Checkbutton(toolbar,text='详情',variable=details,command=toggle_details,indicatoron=False,padx=10,pady=4).pack(side='right',padx=4)
     node=rclpy.create_node('robotdog_demo_metrics')
     executor=SingleThreadedExecutor()
     executor.add_node(node)
@@ -135,10 +154,10 @@ def main():
             view_status.set('三维画面已独立；再次点击可放回总览')
         else:
             view_status.set('正在放回三维画面……')
-    tk.Button(toolbar,text='三维独立 / 放回',command=separate).pack(side='right',padx=4)
+    tk.Button(toolbar,text='实景独立 / 放回',command=separate).pack(side='right',padx=4)
     def tick():
         if closing:
-            if not controls.winfo_children() and not map_host.winfo_children() and not vision_host.winfo_children() and all(child.poll() is not None for child in children):
+            if not controls.winfo_children() and not map_host.winfo_children() and all(child.poll() is not None for child in children):
                 viewport.close()
                 executor.remove_node(node)
                 node.destroy_node()
@@ -155,7 +174,7 @@ def main():
                     attached=viewport.attach(native.winfo_id(),native.winfo_width(),native.winfo_height())
                     if attached:
                         waiting.place_forget()
-                        view_status.set('三维实景 · 建图导航 · 相机检测')
+                        view_status.set('实景已连接')
                 except RuntimeError as error:
                     viewport.detach()
                     view_status.set(str(error))

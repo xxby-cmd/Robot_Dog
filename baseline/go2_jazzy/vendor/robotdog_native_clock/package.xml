@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>robotdog_native_clock</name>
+  <version>0.1.0</version>
+  <description>Version-checked native simulation time backport for the robotdog control loop.</description>
+  <!-- Project maintainer contact has not been assigned. -->
+  <maintainer email="unassigned@example.invalid">RobotDog project (contact unassigned)</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <build_depend>ros2_control_cmake</build_depend>
+  <depend>controller_manager</depend>
+  <depend>controller_interface</depend>
+  <depend>controller_manager_msgs</depend>
+  <depend>diagnostic_updater</depend>
+  <depend>fmt</depend>
+  <depend>generate_parameter_library</depend>
+  <depend>hardware_interface</depend>
+  <depend>libstatistics_collector</depend>
+  <depend>lifecycle_msgs</depend>
+  <depend>pluginlib</depend>
+  <depend>rclcpp</depend>
+  <depend>realtime_tools</depend>
+  <depend>std_msgs</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

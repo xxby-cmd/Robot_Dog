@@ -8,7 +8,7 @@ import sys
 import tarfile
 
 SOURCE = Path(__file__).resolve().parent
-TOOLS = ['start-simulation.sh', 'start-sensors.sh', 'start-panel.sh', 'robot-dog-panel.py', 'teleop_settings.py',
+TOOLS = ['map_3d.py', 'map_3d_core.py', 'map_3d_view.py', 'control_clock.py', 'start-simulation.sh', 'start-sensors.sh', 'start-panel.sh', 'robot-dog-panel.py', 'teleop_settings.py',
          'sensor_viewer.py', 'sensor_measurements.py', 'verify_sensors.py', 'start_physics.py', 'focus_robot.py', 'walking.gui.config']
 
 
@@ -66,7 +66,7 @@ install -m 755 {destination}/unpacked/tools/* /home/robot/bin/
 source /opt/ros/jazzy/setup.bash
 source /home/robot/ros2_ws/install/setup.bash
 cd /home/robot/ros2_ws
-colcon build --packages-select champ_base unitree_application unitree_go2_description unitree_go2_sim --parallel-workers 2 --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+colcon build --packages-select robotdog_native_clock champ_base unitree_application unitree_go2_description unitree_go2_sim --parallel-workers 2 --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 echo SENSOR_UPDATE_COMPLETE backup={destination}/before.tar.gz
 '''
     subprocess.run(ssh + ['mkdir -p /home/robot/.cache; flock -n /home/robot/.cache/robot-dog-source-update.lock bash -s'],
